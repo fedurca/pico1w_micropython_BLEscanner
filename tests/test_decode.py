@@ -152,5 +152,31 @@ class Broken(unittest.TestCase):
         self.assertEqual(decode("0509" + "41ff4200")["name"], "AB\0")
 
 
+
+class SeveralBlocks(unittest.TestCase):
+    """A later block of the payload never erases what an earlier one has said."""
+
+    def decode(self, text):
+        import ble_decode
+
+        return ble_decode.decode(bytes.fromhex(text.replace(" ", "")))
+
+    def test_windows_without_a_name_keeps_the_local_name(self):
+        name, _, kind, *_ = self.decode("0409 616263 0aff0600 0109 2002 112233")
+        self.assertEqual((name, kind), ("abc", "Windows PC"))
+
+    def test_fast_pair_battery_stays(self):
+        battery = "0a16 2cfe 00 1011 33 646446"
+        alone = self.decode(battery)[4]
+        self.assertEqual(alone, "baterie 100/100/70 %")
+        for other in ("0416 2cfe 00", "05ff 7500 0102", "0516 aafe 1000"):
+            self.assertEqual(self.decode(battery + other)[4], alone, other)
+            self.assertEqual(self.decode(other + battery)[4] != "", True, other)
+        self.assertEqual(self.decode("05ff 7500 0102" + battery)[4], alone)
+
+    def test_unknown_data_are_shown_when_there_is_nothing_better(self):
+        self.assertEqual(self.decode("05ff 7500 0102")[4], "0102")
+
+
 if __name__ == "__main__":
     unittest.main()

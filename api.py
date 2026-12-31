@@ -62,7 +62,8 @@ def _pieces(items):
 
 def state():
     gc.collect()
-    info = os.statvfs("/")
+    free, total = store.space()
+    used = sum(item[1] for item in store.csv_files())
     head = {
         "boot": store.boot,
         "uptime_s": store.up,
@@ -76,9 +77,10 @@ def state():
         "group": store.config["group"],
         "sound": store.config["sound"],
         "pin": bool(store.config["pin"]),
-        "csv_bytes": sum(item[1] for item in store.csv_files()),
-        "csv_limit": store.limit,
-        "fs_free": info[0] * info[3],
+        "csv_bytes": used,
+        "csv_limit": max(0, used + free - total // store.FREE_PART),
+        "fs_free": free,
+        "fs_total": total,
         "saved_up": saved_up,
         "irk": list(store.config["irk"]),
         "persons": [[pid, name, pid in people.alerts, people.members(pid)] for pid, name in people.persons.items()],
@@ -203,6 +205,7 @@ def _irk(args):
     if not name:
         return None
     if args.get("key"):
+        people.parse_key(args["key"])  # a wrong key ends here and nothing is saved
         store.config["irk"][name] = args["key"]
     else:
         store.config["irk"].pop(name, None)

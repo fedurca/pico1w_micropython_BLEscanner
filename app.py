@@ -251,7 +251,7 @@ def _second():
     if _lit and up % 2:
         _light((0, 0, 0))
     if up % 5 == 0:
-        radio.relax(bool(_net.status("stations")) if _is_ap else bool(portal.clients))
+        radio.relax(bool(_net.status("stations")) if _is_ap else up - portal.last_sent < 10)
     if not _is_ap:
         if up % 60 == 0:
             if _net.isconnected():

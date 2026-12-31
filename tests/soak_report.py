@@ -42,6 +42,8 @@ gaps = [(b["time"] - a["time"], time.ctime(a["time"])) for a, b in zip(states, s
 print("mezery ve spojeni nad 90 s:", gaps or "zadne")
 mem = [s["debug"]["mem"] for s in states]
 print("RAM: nejmene %d, prvni %d, posledni %d; radku nejvic %d" % (min(mem), mem[0], mem[-1], max(len(s["rows"]) for s in states)))
+if "fs_total" in states[-1]:
+    print("volna flash nejmene %.1f %%" % min(100 * s["fs_free"] / s["fs_total"] for s in states if "fs_total" in s))
 print("CSV nejvic %d z %d B" % (max(s["csv_bytes"] for s in states), states[-1]["csv_limit"]))
 print("chyby:", collections.Counter(s["debug"]["err"] for s in states if s["debug"]["err"]) or "zadne")
 for path in sorted(sys.argv[1:]):

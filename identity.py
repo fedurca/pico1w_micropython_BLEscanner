@@ -49,7 +49,7 @@ _DEV = const(28)  # number in csv_devices.py, 0 = none
 _WINDOW = const(29)  # packets, sum, minimum and maximum of RSSI since the last history row
 _LABEL = const(30)
 _PID = const(31)
-_WATCH = const(32)
+_WATCH = const(32)  # alert keys of the device and of its person
 _LMS = const(33)  # ticks of the last packet
 _INFO = const(34)  # what the last packet says: battery, state, model
 
@@ -103,6 +103,10 @@ def mac(addr):
     return hexlify(addr, ":").decode()
 
 
+def _signed(byte):
+    return byte - 256 if byte > 127 else byte
+
+
 def _window():
     return [0, 0, 0, -128]
 
@@ -148,8 +152,9 @@ def touch(addr_type, addr, adv_type, rssi, payload, ticks):
     gid = r[_GID]
     if gid and r[_GEN] < groups[gid][_TOP]:
         _split(gid, r)
-    if r[_WATCH] and people.heard(r[_WATCH]):
-        arrivals.append(r[_WATCH])
+    for key in r[_WATCH]:
+        if people.heard(key):
+            arrivals.append(key)
 
 
 def _add(addr_type, addr, rssi):
@@ -160,7 +165,7 @@ def _add(addr_type, addr, rssi):
     r = [
         addr, addr_type, "", "", "", "", b"", b"", rssi, rssi, 0, 0, boot, up, boot, up,
         bytes((rssi & 255,)), up, rssi << 4, 0, addr_type == 1 and addr[0] < 0xC0, (), 0, 0, 0,
-        up + _CHECK_S, 0, 0, 0, _window(), "", "", "", 0, "",
+        up + _CHECK_S, 0, 0, 0, _window(), "", "", (), 0, "",
     ]
     if addr_type and addr[0] >> 6 == 1:
         r[_STABLE] = people.resolve(addr)
@@ -260,17 +265,18 @@ def idents(r):
 
 def _bind(r):
     """Remember the label, the person and the alert, so they are not searched for in every packet."""
-    label = pid = watch = ""
+    label = pid = ""
+    watch = []
     for key in idents(r):
         label = people.labels.get(key, label)
         pid = people.owner.get(key, pid)
         if key in people.alerts:
-            watch = key
+            watch.append(key)
     if pid in people.alerts:
-        watch = pid
+        watch.append(pid)
     r[_LABEL] = label
     r[_PID] = pid
-    r[_WATCH] = watch
+    r[_WATCH] = tuple(watch)
 
 
 def bind_all():
@@ -423,15 +429,21 @@ def _split(gid, back):
     """An older address is heard again, so the newer ones are another device."""
     g = groups[gid]
     newer = [r for r in devices.values() if r[_GID] == gid and r[_GEN] > back[_GEN]]
+    newer.sort(key=lambda r: r[_GEN])
+    # Addresses with the same generation transmit together, so the numbers are only shifted.
+    shift = newer[0][_GEN] if newer else 0
     g[_TOP] = back[_GEN]
     g[_GDEV] = 0  # both parts look for their number in csv_devices.py again
     window = _window()
     for r in newer:
-        r[_GID] = r[_GEN] = r[_DEV] = 0
+        r[_GID] = r[_DEV] = 0
+        r[_GEN] -= shift
         r[_WINDOW] = window
     if len(newer) > 1:
-        first = newer[0]
-        new_gid = _new_group(first, g[_CONF])
+        new_gid = _new_group(newer[0], g[_CONF])
+        h = groups[new_gid]
+        h[_TOP] = newer[-1][_GEN]
+        h[_GFBOOT], h[_GFUP] = min((r[_FBOOT], r[_FUP]) for r in newer)
         for r in newer:
             r[_GID] = new_gid
     for r in newer:
@@ -605,7 +617,7 @@ def _presence(first_boot, first_up, r, packets):
         return "průchod" if silent > 60 else "nové"
     if span < 600:
         return "nové" if silent < 180 else "průchod"
-    ring = [b - 256 for b in r[_RING]]
+    ring = [_signed(b) for b in r[_RING]]
     mean = sum(ring) / len(ring)
     spread = (sum((v - mean) ** 2 for v in ring) / len(ring)) ** 0.5
     return "stálé" if silent < 180 and spread <= 8 else "občasné"
@@ -652,7 +664,7 @@ def rows(grouped):
         yield [
             row_id, r[_LABEL], people.persons.get(r[_PID], ""), name, r[_VENDOR], r[_KIND], stable,
             r[_INFO], _presence(first[0], first[1], r, packets), r[_RSSI], best,
-            [b - 256 for b in r[_RING]], packets, size, first, (r[_LBOOT], r[_LUP]),
+            [_signed(b) for b in r[_RING]], packets, size, first, (r[_LBOOT], r[_LUP]),
             " ".join(mac(o[_ADDR]) for o in found[:8]), count, conf, kind, 1 if r[_WATCH] else 0,
             groups[gid][_GDEV] if gid and gid in groups else r[_DEV],
         ]
@@ -676,7 +688,7 @@ def capture():
             "BLE:" + mac(r[_ADDR]), r[_TYPE], r[_NAME], r[_LABEL], people.persons.get(r[_PID], ""), r[_VENDOR], r[_KIND],
             r[_STABLE], store.clean(r[_INFO], 48), r[_RSSI], r[_BEST], r[_PACKETS], r[_BYTES],
             "G%d" % r[_GID] if g else "", r[_GEN], g[_CONF] if g else "", g[_GDEV] if g else r[_DEV],
-            " ".join(str(b - 256) for b in r[_RING]), hexlify(r[_ADV]).decode(), hexlify(r[_RSP]).decode(),
+            " ".join(str(_signed(b)) for b in r[_RING]), hexlify(r[_ADV]).decode(), hexlify(r[_RSP]).decode(),
         )) + "\n"
 
 
@@ -712,6 +724,7 @@ def _load_row(row, grouped):
         r[_GEN] = number("generation")
         r[_WINDOW] = g[_GWINDOW]
         g[_TOP] = max(g[_TOP], r[_GEN])
+        g[_GFBOOT], g[_GFUP] = min((g[_GFBOOT], g[_GFUP]), (r[_FBOOT], r[_FUP]))
 
 
 def load():

@@ -219,7 +219,19 @@ _module(
 )
 
 _statvfs = os.statvfs
-os.statvfs = lambda path: (4096, 4096, 212, 132, 132, 0, 0, 0, 0, 255) if path == "/" else _statvfs(path)
+BLOCKS = 212
+OTHER_BLOCKS = 50  # firmware and other files on the board
+
+
+def statvfs(path):
+    """The flash of the Pico: 212 blocks of 4 KB, every file in the test folder takes whole blocks."""
+    if path != "/":
+        return _statvfs(path)
+    free = BLOCKS - OTHER_BLOCKS - sum(-(-e.stat().st_size // 4096) for e in os.scandir(".") if e.is_file())
+    return 4096, 4096, BLOCKS, free, free, 0, 0, 0, 0, 255
+
+
+os.statvfs = statvfs
 
 os.ilistdir = lambda path=".": [(e.name, 0x8000, 0, e.stat().st_size) for e in os.scandir(path) if e.is_file()]
 

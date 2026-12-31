@@ -277,7 +277,7 @@ function drawState(){
     "Pakety: " + d.ble_pkt + ", ztracené " + d.ble_dropped + ", vadné " + d.ble_errors + "\n" +
     "Web: spojení " + g.clients + ", dotazů " + g.http + ", DNS " + g.dns + "\n" +
     "CSV: " + d.csv_bytes + " z " + d.csv_limit + " B, uloženo před " + span(d.uptime_s - d.saved_up) + "\n" +
-    "Volná RAM: " + g.mem + " B, volná flash: " + d.fs_free + " B\n" +
+    "Volná RAM: " + g.mem + " B, volná flash: " + d.fs_free + " B, " + Math.floor(100 * d.fs_free / d.fs_total) + " % (hlídá se 20 %)\n" +
     "Poslední chyba: " + (g.err || "žádná");
   $("keys").innerHTML = d.irk.map(name => "<span>" + esc(name) + "</span><button class=\"off\" data-do=\"deleteIrk\" data-id=\"" + esc(name) + "\">Smazat</button>").join("");
 }

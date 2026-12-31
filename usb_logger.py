@@ -93,7 +93,7 @@ def read_pcap(path):
             if len(data) < size:
                 return
             kind = data[14]
-            yield sec + usec / 1e6, kind >> 6 & 1, adv_types[kind & 15], data[1] - 256, data[16:22][::-1], data[22:-3]
+            yield sec + usec / 1e6, kind >> 6 & 1, adv_types[kind & 15], data[1] - 256 if data[1] > 127 else data[1], data[16:22][::-1], data[22:-3]
 
 
 class Clock:

@@ -141,6 +141,21 @@ class Server(unittest.TestCase):
         self.post("/api/person?id=P1&delete=1")
         self.assertEqual((self.people.persons, self.people.owner), ({}, {}))
 
+    def test_wrong_irk_is_refused_and_not_saved(self):
+        for key in ("abc", "zz" * 16, "ec0234a357c8ad05", "AAAAAAAAAAAAAAAA", "%C5%BE" * 32):
+            status, reply = self.post("/api/irk?name=x&key=" + key)
+            self.assertEqual((status, reply["ok"]), (400, 0), key)
+        self.assertEqual(self.store.config["irk"], {})
+        self.assertEqual(self.post("/api/irk?name=x&key=ec0234a357c8ad05341010a60a397d9b"), (200, {"ok": 1, "irk": ["x"]}))
+        self.assertEqual(self.post("/api/irk?name=x&key=1")[0], 400)
+        self.assertEqual(self.store.config["irk"], {"x": "ec0234a357c8ad05341010a60a397d9b"})
+        self.assertEqual(self.post("/api/irk?name=x"), (200, {"ok": 1, "irk": []}))
+
+    def test_state_tells_the_room_for_csv(self):
+        state = self.state()
+        self.assertEqual(state["fs_total"], 868352)
+        self.assertEqual(state["csv_limit"], state["csv_bytes"] + state["fs_free"] - 868352 // 5)
+
     def test_download_only_known_files(self):
         self.identity.save()
         status, body, _ = self.ask("GET", "/api/download?file=csv_capture.py")
@@ -190,6 +205,51 @@ class Server(unittest.TestCase):
                 pass
             sock.close()
         self.assertEqual(len(self.state()["rows"]), self.known)
+
+
+class FullBuffer(unittest.TestCase):
+    """A socket that reports a full buffer by 0 or None instead of EAGAIN."""
+
+    def test_connection_waits_and_then_ends(self):
+        shim.flash()
+        shim.power_on()
+        import portal
+
+        for answer in (0, None):
+            class Sock:
+                results = [3, answer, answer, 100]
+
+                def send(self, view):
+                    return self.results.pop(0) if self.results else answer
+
+            client = portal.Client(Sock(), "10.0.0.2")
+            client.body = iter(["abcdef", "ghi"])
+            self.assertTrue(portal._work(client, shim.ticks_ms()))
+            self.assertEqual(bytes(client.view), b"def")
+            shim.advance(6000)
+            self.assertTrue(portal._work(client, shim.ticks_ms()))
+            self.assertEqual(bytes(client.view), b"def")
+            shim.advance(5000)
+            Sock.results = []
+            self.assertFalse(portal._work(client, shim.ticks_ms()))
+
+
+class Clock(unittest.TestCase):
+    def test_overflow_between_two_reads(self):
+        shim.flash()
+        shim.power_on()
+        import guard
+
+        class Timer:
+            reads = [(0x40054024, 0), (0x40054028, 5), (0x40054024, 1), (0x40054024, 1), (0x40054028, 6), (0x40054024, 1)]
+
+            def __getitem__(self, address):
+                expected, value = self.reads.pop(0)
+                assert address == expected
+                return value
+
+        guard.mem32 = Timer()
+        self.assertEqual(guard._powered(), ((1 << 32) + 6) // 1000000)
 
 
 class Program(unittest.TestCase):

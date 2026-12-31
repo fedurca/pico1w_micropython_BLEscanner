@@ -45,15 +45,18 @@ class Files(unittest.TestCase):
         shim.flash()
         self.store = shim.power_on()
 
-    def total(self):
-        return sum(size for _, size in self.store.csv_files())
+    def assert_fifth_free(self):
+        free, total = self.store.space()
+        self.assertGreaterEqual(free * 5, total)
 
     def test_history_drops_only_the_oldest_file_and_keeps_the_limit(self):
         self.store.replace(self.store.CAPTURE, ["x" * 20000])
         row = "61,123456,17,1234,-88,-71,-60,1\n"
-        for _ in range(900):
+        for _ in range(2000):
             self.store.add_history([row] * 10)
-            self.assertLessEqual(self.total(), self.store.limit)
+            self.assert_fifth_free()
+        free, total = self.store.space()
+        self.assertLess(free, total * 0.25)  # the rest of the flash is really used
         names = [name for name, _ in self.store.csv_files() if name.startswith("csv_hist_")]
         self.assertGreater(len(names), 10)
         self.assertNotIn("csv_hist_0001.py", names)
@@ -64,10 +67,28 @@ class Files(unittest.TestCase):
             self.assertEqual(next(self.store.lines(name)) + "\n", self.store.HIST_HEADER)
 
     def test_growing_table_pushes_out_history(self):
-        for _ in range(700):
+        for _ in range(2000):
             self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"] * 10)
         self.store.replace(self.store.CAPTURE, ["y" * 40000])
-        self.assertLessEqual(self.total(), self.store.limit)
+        self.assert_fifth_free()
+
+    def test_other_files_count_too(self):
+        for _ in range(1000):
+            self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"] * 10)
+        with open("other.bin", "wb") as f:
+            f.write(bytes(200000))
+        self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"])
+        self.assert_fifth_free()
+
+    def test_newest_history_stays_on_a_full_flash(self):
+        with open("other.bin", "wb") as f:
+            f.write(bytes(600000))
+        for i in range(1200):
+            self.store.add_history(["61,%d,17,1234,-88,-71,-60,1\n" % i] * 2)
+        names = [name for name, _ in self.store.csv_files()]
+        self.assertEqual(len(names), 1)
+        rows = list(self.store.table(names[0]))
+        self.assertEqual(rows[-1]["uptime_s"], "1199")
 
     def test_append_starts_again_when_columns_change(self):
         self.store.replace("csv_groups.py", ["group,mac,profile\n", "G1,aa,Apple\n"])

@@ -58,7 +58,11 @@ def _on():
 
 def _powered():
     """Seconds since the last hardware reset. A soft reset does not change them."""
-    return ((mem32[_TIMER_HIGH] << 32) + mem32[_TIMER_LOW]) // 1000000
+    while True:
+        high = mem32[_TIMER_HIGH]
+        low = mem32[_TIMER_LOW]
+        if high == mem32[_TIMER_HIGH]:  # otherwise the low half has overflowed between the reads
+            return ((high << 32) + low) // 1000000
 
 
 def off(state):

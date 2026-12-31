@@ -248,6 +248,35 @@ class Regular(Firmware):
         self.radio.relax(False)
         self.assertEqual([s for s in scans if s[0] is not None], [(0, 40000, 30000, True), (0, 80000, 30000, True), (0, 40000, 30000, True)])
 
+    def test_window_with_a_browser_in_the_home_network(self):
+        import portal
+
+        self.app._is_ap = False
+        self.app._net.isconnected = lambda: True
+        scans = []
+        self.radio._ble.gap_scan = lambda *args: scans.append(args)
+        self.radio.start()
+        for _ in range(20):  # the page asks every 3 s and the connection is closed at once
+            self.run_for(3, Radio.A)
+            portal.last_sent = self.store.up
+        self.assertTrue(self.radio.relaxed)
+        self.run_for(20, Radio.A)
+        self.assertFalse(self.radio.relaxed)
+        self.assertEqual([s[1] for s in scans if s[0] is not None], [40000, 80000, 40000])
+
+    def test_person_and_its_device_are_watched_at_once(self):
+        ident = "BLE:c4:00:00:00:00:01"
+        pid = self.people.add_person("Jan")
+        self.people.assign([], ident, pid)
+        self.people.set_alert(pid, True)
+        self.people.set_alert(ident, True)
+        self.run_for(700, Radio.A)
+        rows = [(r["event"], r["id"]) for r in self.store.table("csv_presence.py")]
+        self.assertEqual(sorted(rows), [("start", ident), ("start", pid)])
+        self.run_for(301)
+        rows = [(r["event"], r["id"]) for r in self.store.table("csv_presence.py")][2:]
+        self.assertEqual(sorted(rows), [("odchod", ident), ("odchod", pid)])
+
     def test_passive_scan(self):
         scans = []
         self.radio._ble.gap_scan = lambda *args: scans.append(args)

@@ -3,6 +3,7 @@
 
 import socket
 import time
+from errno import EAGAIN
 
 from micropython import const
 
@@ -11,7 +12,6 @@ import store
 _CLIENTS = const(5)
 _IDLE_MS = const(4000)  # phones open spare connections and send nothing
 _STALL_MS = const(10000)
-_EAGAIN = const(11)
 _REQUEST = const(2048)
 
 # Paths that phones and computers use to find out whether they are behind a captive portal.
@@ -25,6 +25,7 @@ REASONS = {200: "OK", 204: "No Content", 302: "Found", 400: "Bad Request", 403: 
 ip = ""
 names = ()
 hits = 0
+last_sent = -1000  # uptime when a browser last took some data
 dns_queries = 0
 clients = []
 _listener = None
@@ -135,6 +136,8 @@ def _respond(client):
         yield _head(403, "text/plain")
         return
     if path == "/" or path.startswith("/api/"):
+        if len(_welcomed) > 32:
+            _welcomed.clear()
         _welcomed.add(client.address)
     probe = path.startswith(PROBES)
     if (probe or host not in names) and not known:
@@ -153,12 +156,13 @@ def _respond(client):
 
 def _work(client, now):
     """Move one connection forward. Returns False when it should be closed."""
+    global last_sent
     idle = time.ticks_diff(now, client.since)
     if client.body is None:
         try:
             piece = client.sock.recv(512)
         except OSError as exc:
-            return exc.errno == _EAGAIN and idle < _IDLE_MS
+            return exc.errno == EAGAIN and idle < _IDLE_MS
         if not piece:
             return False
         client.request += piece
@@ -177,9 +181,12 @@ def _work(client, now):
         try:
             sent = client.sock.send(client.view)
         except OSError as exc:
-            return exc.errno == _EAGAIN and idle < _STALL_MS
+            return exc.errno == EAGAIN and idle < _STALL_MS
+        if not sent:  # a full buffer can also be reported as 0 or None
+            return idle < _STALL_MS
         client.view = client.view[sent:]
         client.since = now
+        last_sent = store.up
         idle = 0
     return True
 

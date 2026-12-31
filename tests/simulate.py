@@ -107,8 +107,8 @@ def main():
             rows = list(store.table(first)) if first else []
             reach = (store.up - int(rows[0]["uptime_s"])) / 86400 if rows else 0
             followed = sum(1 for g in identity.groups.values() if g[identity._GDEV])
-            print("day %.1f: CSV %d of %d B (most %d), history %.2f days, devices %d in registry, groups %d (%d followed), last G%d, error: %s" % (
-                store.up / 86400, sum(size for _, size in files), store.limit, biggest, reach, identity.next_dev - 1,
+            print("day %.1f: CSV %d B (most %d), flash free %d %%, history %.2f days, devices %d in registry, groups %d (%d followed), last G%d, error: %s" % (
+                store.up / 86400, sum(size for _, size in files), biggest, 100 * store.space()[0] // store.space()[1], reach, identity.next_dev - 1,
                 len(identity.groups), followed, identity.next_group - 1, store.last_error or "-"), flush=True)
     print("writes per day:", {key: round(count / args.days) for key, count in written.items()})
     print("files:", store.csv_files())

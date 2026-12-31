@@ -26,6 +26,7 @@ HIST_HEADER = "boot,uptime_s,dev,n,min,avg,max,macs\n"
 
 _HIST_SIZE = const(16384)
 _TMP = "store.new"
+FREE_PART = 5  # one fifth of the flash always stays free, the history may take the rest
 
 config = {
     "wifi_ssid": "",
@@ -46,7 +47,6 @@ idle = None  # called while a long file is being written, app sets it to radio.d
 boot = 0
 up = 0
 boots = {}
-limit = 0
 last_error = ""
 _ms = time.ticks_ms()
 _rest = 0
@@ -150,7 +150,7 @@ def replace(path, rows):
             if idle:
                 idle()
     if path.startswith("csv_"):
-        make_room(size(_TMP) - size(path))
+        make_room(-size(path))  # the new version is already written, the old one goes away
     os.rename(_TMP, path)
 
 
@@ -177,7 +177,7 @@ def append(path, header, rows, limit=0):
     elif limit and size(path) > limit:
         replace(path, _newer(path, header, limit // 2))
     text = "".join(rows)
-    make_room(len(text.encode()))
+    make_room(len(text.encode()) + 4096)  # littlefs copies the last block when it adds to a file
     with open(path, "a") as f:
         f.write(text)
 
@@ -187,16 +187,25 @@ def csv_files():
     return sorted((item[0], item[3]) for item in os.ilistdir() if item[0].startswith("csv_") and item[0].endswith(".py"))
 
 
+def space():
+    """Free and total bytes of the flash."""
+    info = os.statvfs("/")
+    return info[0] * info[3], info[0] * info[2]
+
+
 def make_room(extra):
-    """Delete the oldest history until all CSV files fit under the limit together with the new data."""
-    files = csv_files()
-    total = sum(item[1] for item in files) + extra
-    for name, length in files:
-        if total <= limit:
-            break
-        if name.startswith("csv_hist_"):
-            os.remove(name)
-            total -= length
+    """Delete the oldest history until a fifth of the flash is free even with the extra bytes.
+
+    The whole flash counts, not only the CSV files. The newest history file always stays.
+    """
+    block, _, total, free = os.statvfs("/")[:4]
+    need = -(-total // FREE_PART) - (-extra // block)  # in blocks, rounded up
+    if free >= need:
+        return
+    for name in [item[0] for item in csv_files() if item[0].startswith("csv_hist_")][:-1]:
+        os.remove(name)
+        if os.statvfs("/")[3] >= need:
+            return
 
 
 def add_history(rows):
@@ -217,9 +226,7 @@ def add_history(rows):
 
 def start():
     """Load the settings, count this boot and read when the earlier ones started."""
-    global boot, limit
-    info = os.statvfs("/")
-    limit = info[0] * info[2] // 4
+    global boot
     try:
         with open(CONFIG) as f:
             config.update(json.load(f))

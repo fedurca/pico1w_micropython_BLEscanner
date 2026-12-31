@@ -99,6 +99,34 @@ class Rotation(Base):
         self.hear(100, (A, windows("11111111"), -60), (B, windows("22222222"), -62))
         self.assertEqual(len(self.ids()), 2)
 
+    def test_split_keeps_the_order_of_the_newer_addresses(self):
+        self.hear(120, (A, windows("11111111"), -60))
+        self.hear(100, (B, windows("22222222"), -60))
+        self.hear(100, (C, windows("33333333"), -60))
+        self.hear(100, (D, windows("44444444"), -60))
+        self.assertEqual(len(self.ids()), 1)
+        devices = self.identity.devices
+        for addr in (B, C):  # the order in the table must not matter
+            devices[addr] = devices.pop(addr)
+        self.hear(1, (A, windows("11111111"), -60))
+        gen = self.identity._GEN
+        self.assertEqual([devices[a][gen] for a in (B, C, D)], [0, 1, 2])
+        row = [r for r in self.rows() if r["count"] == 3][0]
+        self.assertEqual(row["first"], (1, 120))
+        group = self.identity.groups[devices[B][self.identity._GID]]
+        self.assertEqual((group[self.identity._TOP], group[self.identity._GFUP]), (2, 120))
+        self.hear(1, (C, windows("33333333"), -60))
+        self.assertEqual({r["macs"][:2]: r["count"] for r in self.rows()}, {"4a": 1, "6c": 2, "7d": 1})
+
+    def test_split_keeps_addresses_that_transmit_together(self):
+        self.hear(120, (A, windows("11111111"), -60))
+        self.hear(100, (B, windows("22222222"), -60))
+        self.hear(2, (B, nearby("abcdef"), -60), (C, nearby("abcdef"), -60))
+        self.assertEqual(len(self.ids()), 1)
+        self.hear(1, (A, windows("11111111"), -60))
+        self.hear(20, (B, nearby("abcdef"), -60), (C, nearby("abcdef"), -60))
+        self.assertEqual(sorted(r["count"] for r in self.rows()), [1, 2])
+
     def test_permanent_address_never_joins(self):
         static = bytes.fromhex("c40000000001")
         self.hear(120, (static, windows("11111111"), -60))
@@ -275,6 +303,15 @@ class Table(Base):
             for name in ("name", "vendor", "kind", "packets", "bytes", "best", "first", "last", "macs", "type", "hist"):
                 self.assertEqual(row[name], before[key][name], (key, name))
         self.assertEqual(self.store.utc(*after["BLE:4a:00:00:00:00:01"]["first"]), 1790000000)
+
+    def test_group_keeps_its_first_time_after_a_restart(self):
+        self.hear(120, (A, windows("11111111"), -60))
+        self.hear(100, (B, windows("22222222"), -60))
+        devices = self.identity.devices
+        devices[A] = devices.pop(A)  # the newer address is saved first
+        self.identity.save()
+        self.start()
+        self.assertEqual([(r["count"], r["first"]) for r in self.rows()], [(2, (1, 0))])
 
     def test_active_devices_keep_their_counts_after_a_restart(self):
         static = [(bytes([0xC0 + i, 9, 9, 9, 9, 9]), packet("0201060409616263"), -60) for i in range(20)]

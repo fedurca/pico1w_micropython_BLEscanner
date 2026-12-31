@@ -150,16 +150,26 @@ def left():
 # --- identity resolving keys ---
 
 
+def parse_key(text):
+    """The 16 bytes of a key written as hex or base64. Raises ValueError for anything else."""
+    from ubinascii import a2b_base64, unhexlify
+
+    text = text.strip()
+    key = unhexlify(text) if len(text) == 32 else a2b_base64(text)
+    if len(key) != 16:
+        raise ValueError("IRK")
+    return key
+
+
 def load_keys():
     _keys.clear()
     if not store.config["irk"]:
         return
     from cryptolib import aes
-    from ubinascii import a2b_base64, unhexlify
 
     for name, text in store.config["irk"].items():
         try:
-            key = unhexlify(text) if len(text) == 32 else a2b_base64(text)
+            key = parse_key(text)
             # Keychain and other sources differ in the byte order, so both are tried.
             for raw in (key, bytes(reversed(key))):
                 _keys.append(("IRK:" + name, aes(raw, 1)))

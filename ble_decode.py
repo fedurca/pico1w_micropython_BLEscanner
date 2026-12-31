@@ -206,8 +206,10 @@ def decode(payload):
     The fingerprint hashes only the shape of the payload, which a device keeps after it changes its
     address. It is 0 when the shape says nothing. The links are hashes of the Nearby and Handoff
     content: two addresses with the same one belong to one device.
+
+    A payload can hold several blocks. A later one never erases what an earlier one has said.
     """
-    name = vendor = kind = stable = detail = ""
+    name = vendor = kind = stable = detail = raw = ""
     links = (0, 0)
     fp = 0
     uuid = 0
@@ -227,7 +229,7 @@ def decode(payload):
             if val:
                 fp = _mix(fp, val[0])
         elif ad == 0x08 or ad == 0x09:
-            name = store.to_text(val)
+            name = store.to_text(val) or name
         elif 0x02 <= ad <= 0x07:
             if ad <= 0x03 and size >= 3 and not uuid:
                 uuid = val[0] | val[1] << 8
@@ -235,7 +237,7 @@ def decode(payload):
             uuid = val[0] | val[1] << 8
             fp = _mix(_mix(fp, val[0]), val[1])
             if uuid == 0xFE2C:
-                detail = _fast_pair(val)
+                detail = detail or _fast_pair(val)
             elif uuid == 0xFCB2 and size >= 5:
                 fp = _mix(fp, val[2])
                 text = "u majitele" if val[3] & 1 else "bez majitele"
@@ -250,25 +252,37 @@ def decode(payload):
             elif uuid in EXTRA:
                 import ble_extra
 
-                kind, stable, detail = ble_extra.decode(uuid, val)
+                new_kind, new_stable, text = ble_extra.decode(uuid, val)
+                kind = new_kind or kind
+                stable = new_stable or stable
+                detail = detail or text
         elif ad == 0xFF and size >= 3:
             company = val[0] | val[1] << 8
             fp = _mix(_mix(fp, val[0]), val[1])
             vendor = VENDORS.get(company, "0x%04x" % company)
             if company == 0x004C:
-                kind, stable, detail, fp, links = _apple(val, fp)
+                kind, new_stable, text, fp, links = _apple(val, fp)
+                stable = new_stable or stable
+                detail = text or detail
             elif company == 0x0006:
-                kind, detail, name = _microsoft(val)
+                kind, text, new_name = _microsoft(val)
+                name = name or new_name
+                detail = detail or text
                 for byte in val[2:5]:
                     fp = _mix(fp, byte)
             elif company == 0xB5B5:
-                stable, detail = _ecoflow(val)
+                new_stable, text = _ecoflow(val)
+                stable = new_stable or stable
+                detail = text or detail
             elif company in EXTRA:
                 import ble_extra
 
-                kind, stable, detail = ble_extra.decode(company, val)
+                new_kind, new_stable, text = ble_extra.decode(company, val)
+                kind = new_kind or kind
+                stable = new_stable or stable
+                detail = detail or text
             else:
-                detail = _hex(val[2:12])
+                raw = _hex(val[2:12])
     if uuid:
         known = SERVICES.get(uuid)
         if known:
@@ -276,4 +290,4 @@ def decode(payload):
             kind = kind or known[1]
         else:
             kind = kind or vendor or "UUID %04x" % uuid
-    return name, vendor, kind or vendor, stable, detail, fp, links
+    return name, vendor, kind or vendor, stable, detail or raw, fp, links
