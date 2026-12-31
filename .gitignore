@@ -1,0 +1,14 @@
+__pycache__/
+.DS_Store
+.tools/
+logs/
+
+# Wi-Fi passwords. Start from config.example.json.
+config.json
+
+# Older firmware with the passwords written in the code
+backup_wukong_web_main.py
+backup/*/main.py
+backup/*/backup_main_webserver.py
+backup/*/fedurcovi_wifi_client.py
+backup/*/config.json

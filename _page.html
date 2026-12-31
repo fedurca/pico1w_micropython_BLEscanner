@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wukong zachycena zarizeni</title>
+<style>
+body{margin:0;background:#10141a;color:#e8eef5;font-family:Segoe UI,sans-serif}
+header{padding:14px 16px;background:#18202b;border-bottom:1px solid #2a3646}
+h1{margin:0;font-size:22px}
+.sub{color:#9fb0c3;font-size:13px;margin-top:4px}
+main{padding:12px;display:grid;gap:12px}
+.card{background:#18202b;border-radius:12px;padding:12px}
+h2{margin:0 0 8px;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+button{border:0;border-radius:8px;padding:8px 12px;background:#2d6cdf;color:white;font-weight:600}
+button.off{background:#5a6572}
+.stats{display:flex;gap:12px;flex-wrap:wrap;color:#c5d2e0;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:4px;border-bottom:1px solid #2a3646;text-align:left;vertical-align:top}
+th{color:#9fb0c3;cursor:pointer;white-space:nowrap}
+input, .flt{width:100%;box-sizing:border-box;background:#0d1218;color:#e8eef5;border:1px solid #2a3646;border-radius:4px;padding:3px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all}
+#bars{display:flex;align-items:flex-end;gap:2px;height:90px;background:#0d1218;padding:6px;border-radius:8px}
+.bar{flex:1;background:#3d8bfd;min-height:2px}
+.bar.hot{background:#ffb020}
+.log{max-height:180px;overflow:auto}
+.wrap{overflow:auto}
+#debug{background:#0d1218;color:#9fe7b0;font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:8px;border-radius:8px;white-space:pre-wrap;min-height:120px}
+</style>
+</head>
+<body>
+<header>
+<h1>Wukong BLE + 868 MHz</h1>
+<div class="sub" id="meta">Nacitam...</div>
+</header>
+<main>
+<section class="card">
+<div class="row">
+<button id="bleBtn" onclick="toggle('ble')">BLE sken</button>
+<button id="rfBtn" onclick="toggle('rf')">868 MHz poslech</button>
+</div>
+<div class="stats" id="stats"></div>
+<div class="sub">Serial API: STATE, DEVICES, CSV, SPEC, PACKETS, LABEL id text, CTRL BLE, CTRL RF</div>
+</section>
+<section class="card">
+<h2>Debug scanu</h2>
+<div id="debug">Cekam na prvni stav...</div>
+</section>
+<section class="card">
+<h2>Zachycena zarizeni z CSV</h2>
+<div class="row">
+<input id="globalFilter" placeholder="Filtrovat vsechny sloupce" oninput="renderTable()">
+</div>
+<div class="wrap">
+<table>
+<thead>
+<tr id="head"></tr>
+<tr id="filters"></tr>
+</thead>
+<tbody id="devs"></tbody>
+</table>
+</div>
+</section>
+<section class="card">
+<h2>Spektrum 863-870 MHz</h2>
+<div class="sub" id="specmeta"></div>
+<div id="bars"></div>
+</section>
+<section class="card">
+<h2>Posledni pakety</h2>
+<div class="log" id="packets"></div>
+</section>
+</main>
+<script>
+const COLS=[
+ ["label","Popis"],["radio","Radio"],["id","Zarizeni"],["name","Nazev"],
+ ["rssi","RSSI"],["best","Nej RSSI"],["packets","Pakety"],["bytes","Bajty"],
+ ["peer","Protistrana"],["profile","Profil"],["channel","Kanal"],
+ ["wall","Cas"],["boot","Boot"],["uptime","Beh s"],["age_s","Stari s"],["info","Info"]
+];
+let sortKey="rssi", sortDir=-1, cache=[], filters={};
+function toggle(which){ fetch('/api/ctrl?'+which+'=toggle'); }
+function saveLabel(id){
+  const el=document.getElementById('lab_'+id);
+  const text=(el.value||'').slice(0,16);
+  fetch('/api/label?id='+encodeURIComponent(id)+'&text='+encodeURIComponent(text));
+}
+function setSort(key){
+  if(sortKey===key) sortDir=-sortDir; else { sortKey=key; sortDir=1; }
+  renderTable();
+}
+function val(row,key){
+  const v=row[key];
+  return v==null?'':v;
+}
+function renderHead(){
+  document.getElementById('head').innerHTML=COLS.map(c=>'<th onclick="setSort(''+c[0]+'')">'+c[1]+(sortKey===c[0]?(sortDir>0?' ▲':' ▼'):'')+'</th>').join('')+'<th>Ulozit</th>';
+  document.getElementById('filters').innerHTML=COLS.map(c=>'<th><input class="flt" data-k="'+c[0]+'" value="'+(filters[c[0]]||'')+'" oninput="filters[this.dataset.k]=this.value;renderTable()"></th>').join('')+'<th></th>';
+}
+function renderTable(){
+  const g=(document.getElementById('globalFilter').value||'').toLowerCase();
+  let rows=cache.filter(r=>{
+    const blob=COLS.map(c=>String(val(r,c[0])).toLowerCase()).join(' ');
+    if(g && blob.indexOf(g)<0) return false;
+    return COLS.every(c=>{
+      const f=(filters[c[0]]||'').toLowerCase();
+      return !f || String(val(r,c[0])).toLowerCase().indexOf(f)>=0;
+    });
+  });
+  rows.sort((a,b)=>{
+    const av=val(a,sortKey), bv=val(b,sortKey);
+    const an=parseFloat(av), bn=parseFloat(bv);
+    let cmp;
+    if(!isNaN(an) && !isNaN(bn) && String(av).trim()!=='' && String(bv).trim()!=='') cmp=an-bn;
+    else cmp=String(av).localeCompare(String(bv),'cs');
+    return cmp*sortDir;
+  });
+  document.getElementById('devs').innerHTML=rows.map(r=>{
+    const cells=COLS.map(c=>{
+      if(c[0]==='label') return '<td><input maxlength="16" id="lab_'+r.id+'" value="'+(r.label||'')+'"></td>';
+      const cls=(c[0]==='id'||c[0]==='info'||c[0]==='peer')?' class="mono"':'';
+      return '<td'+cls+'>'+val(r,c[0])+'</td>';
+    }).join('');
+    return '<tr>'+cells+'<td><button onclick="saveLabel(''+r.id+'')">Ulozit</button></td></tr>';
+  }).join('');
+}
+function bars(spec){
+  const el=document.getElementById('bars');
+  if(!spec||!spec.dbm) return;
+  const min=-125, max=-40;
+  el.innerHTML=spec.dbm.map((v,i)=>{
+    const h=Math.max(2, Math.round((Math.max(min,Math.min(max,v))-min)/(max-min)*80));
+    const hot=v>=spec.noise+8;
+    return '<div class="bar'+(hot?' hot':'')+'" title="'+(spec.start+i*spec.step/1000).toFixed(3)+' MHz '+v+' dBm" style="height:'+h+'px"></div>';
+  }).join('');
+}
+async function tick(){
+  try{
+    const d=await (await fetch('/api/state')).json();
+    document.getElementById('meta').textContent=(d.wall||'cas neni')+'  boot '+d.boot+'  beh '+Math.round(d.uptime_s)+' s  '+d.mode+' '+d.ip+(d.ap?'  AP '+d.ap:'');
+    document.getElementById('bleBtn').className=d.ble?'':'off';
+    document.getElementById('rfBtn').className=d.rf?'':'off';
+    document.getElementById('stats').innerHTML=
+      '<span>Zarizeni: <b>'+d.devices.length+'</b></span>'+
+      '<span>CSV: <b>'+d.csv_rows+'</b> / '+d.csv_bytes+' B</span>'+
+      '<span>Limit: <b>'+d.csv_limit+' B</b></span>'+
+      '<span>BLE pakety: <b>'+d.ble_pkt+'</b></span>'+
+      '<span>RF: <b>'+d.rf_pkt+'</b></span>'+
+      '<span>Sum/spicka: <b>'+d.noise+' / '+d.peak_mhz+' MHz '+d.peak_dbm+' dBm</b></span>';
+    const active=document.activeElement;
+    const editing=active && active.id && active.id.indexOf('lab_')===0;
+    const filtering=active && active.classList && active.classList.contains('flt');
+    cache=d.devices||[];
+    if(!editing && !filtering){ renderHead(); renderTable(); }
+    document.getElementById('specmeta').textContent='RSSI '+d.rssi+' dBm, poslech '+d.listen;
+    bars(d.spec);
+    const ble=(d.blog||[]).map(x=>x.t+' BLE '+x.a+' '+x.r+' dBm '+x.s+' '+x.h).join('<br>');
+    const rf=(d.rflog||[]).map(x=>x.t+' RF '+x.f+' SF'+x.sf+' '+x.r+' dBm '+x.g+' '+x.h).join('<br>');
+    document.getElementById('packets').innerHTML=(ble+'<br>'+rf) || 'Zatim nic';
+    const g=d.debug||{};
+    document.getElementById('debug').textContent=
+      'BLE scan: '+(g.ble_scan?'bezi':'stoji')+'  fronta '+g.ble_q+'  posledni paket '+g.ble_age_ms+' ms\n'+
+      'BLE pakety: '+d.ble_pkt+'  zarizeni: '+d.devices.length+'\n'+
+      'RF: '+(g.rf_ok?'OK':'chyba')+'  RSSI '+d.rssi+'  spicka '+d.peak_mhz+' MHz '+d.peak_dbm+' dBm  pakety '+d.rf_pkt+'\n'+
+      'Poslech: '+d.listen+'\n'+
+      'AP klienti: '+g.stations+'  DNS '+g.dns+'  HTTP '+g.http+'  klient '+g.client+'\n'+
+      'CSV: '+d.csv_rows+' radku, '+d.csv_bytes+'/'+d.csv_limit+' B, posledni zapis pred '+g.csv_age_s+' s, zmena '+g.csv_dirty+'\n'+
+      'RAM volna: '+g.mem+' B\n'+
+      'Chyba: '+(g.err||'-')+'\n'+
+      ((g.lines||[]).join('\n'));
+  }catch(e){
+    document.getElementById('debug').textContent='Chyba cteni stavu: '+e;
+  }
+}
+renderHead();
+setInterval(tick, 1000);
+tick();
+</script>
+</body>
+</html>

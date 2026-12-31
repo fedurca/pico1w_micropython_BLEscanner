@@ -1,0 +1,1 @@
+BLE:0b:6f:ad:ae:21:c0,1234567890ABCDEF

@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wukong BLE logger</title>
+<style>
+body{margin:0;background:#10141a;color:#e8eef5;font-family:Segoe UI,sans-serif}
+header{padding:14px 16px;background:#18202b;border-bottom:1px solid #2a3646}
+h1{margin:0;font-size:22px}
+.sub{color:#9fb0c3;font-size:13px;margin-top:4px}
+main{padding:12px;display:grid;gap:12px}
+.card{background:#18202b;border-radius:12px;padding:12px}
+h2{margin:0 0 8px;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+button{border:0;border-radius:8px;padding:8px 12px;background:#2d6cdf;color:white;font-weight:600}
+button.off{background:#5a6572}
+.stats{display:flex;gap:12px;flex-wrap:wrap;color:#c5d2e0;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:4px;border-bottom:1px solid #2a3646;text-align:left;vertical-align:top}
+th{color:#9fb0c3;cursor:pointer;white-space:nowrap}
+input,.flt{width:100%;box-sizing:border-box;background:#0d1218;color:#e8eef5;border:1px solid #2a3646;border-radius:4px;padding:3px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all}
+.wrap{overflow:auto}
+#debug{background:#0d1218;color:#9fe7b0;font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:8px;border-radius:8px;white-space:pre-wrap;min-height:120px}
+</style>
+</head>
+<body>
+<header>
+<h1>Wukong BLE logger</h1>
+<div class="sub" id="meta">Nacitam...</div>
+<div class="sub" id="clock">Hodiny cekaji na data...</div>
+</header>
+<main>
+<section class="card">
+<div class="row">
+<button id="bleBtn" onclick="toggleBle()">BLE sken</button>
+<button id="groupBtn" onclick="toggleGroup()">Seskupit anonymni MAC</button>
+<button id="timeBtn" onclick="syncTime()">Synchronizovat cas z klienta</button>
+<button id="pauseBtn" onclick="togglePause()">Zastavit zmeny seznamu</button>
+</div>
+<div class="row">
+<input id="personName" maxlength="16" placeholder="Jmeno osoby" style="max-width:180px">
+<button onclick="addPerson()">Zalozit osobu</button>
+<select id="personPick"></select>
+<button onclick="renamePerson()">Prejmenovat</button>
+</div>
+<div class="stats" id="stats"></div>
+</section>
+<section class="card">
+<h2>Debug scanu</h2>
+<div id="debug">Cekam na prvni stav...</div>
+</section>
+<section class="card">
+<h2>Detekovana Bluetooth zarizeni</h2>
+<div class="row">
+<input id="globalFilter" placeholder="Hledat ve vsech sloupcich i osobe" oninput="renderTable()">
+<input id="personFilter" placeholder="Filtrovat podle jmena osoby" oninput="renderTable()">
+</div>
+<div class="wrap">
+<table>
+<thead>
+<tr id="head"></tr>
+<tr id="filters"></tr>
+</thead>
+<tbody id="devs"></tbody>
+</table>
+</div>
+</section>
+</main>
+<script>
+const COLS = [
+  ["label","Popis"],["person","Osoba"],["id","Zarizeni"],["name","Nazev"],["profile","Profil"],
+  ["kind","Druh"],["stable_id","Stabilni ID"],["presence","Pritomnost"],
+  ["rssi","RSSI"],["best","Nej RSSI"],["packets","Pakety"],["bytes","Bajty"],
+  ["peer","Protistrana"],["first_seen","First seen"],["last_seen","Last seen"],
+  ["first_boot","First boot"],["last_boot","Last boot"],["group","Skupina"],
+  ["group_conf","Jistota"],["macs","MAC adresy"],["rssi_hist","RSSI historie"],
+  ["time_sync","Cas sync"],["info","Info"]
+];
+let persons = [];
+let sortKey = "last_seen";
+let sortDir = -1;
+let cache = [];
+let filters = {};
+let headReady = false;
+let lastState = null;
+let lastStateAt = 0;
+let listPaused = false;
+
+function renderClock(){
+  if(!lastState) return;
+  const extra = (Date.now() - lastStateAt) / 1000;
+  const up = Math.max(0, Math.round((lastState.uptime_s || 0) + extra));
+  const hh = String(Math.floor(up / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((up % 3600) / 60)).padStart(2, "0");
+  const ss = String(up % 60).padStart(2, "0");
+  document.getElementById("clock").textContent =
+    "Cas " + (lastState.wall || "nesynchronizovan") +
+    "   beh " + hh + ":" + mm + ":" + ss +
+    "   BT pakety " + (lastState.ble_pkt || 0) +
+    "   zarizeni " + ((lastState.devices || []).length) +
+    "   sync " + (lastState.time_synced ? "ano" : "ne");
+}
+
+function toggleBle(){ fetch("/api/ctrl?ble=toggle"); }
+function toggleGroup(){ fetch("/api/ctrl?group=toggle"); }
+function togglePause(){
+  listPaused = !listPaused;
+  const btn = document.getElementById("pauseBtn");
+  btn.textContent = listPaused ? "Obnovit zmeny seznamu" : "Zastavit zmeny seznamu";
+  btn.className = listPaused ? "off" : "";
+  if(!listPaused) renderTable();
+}
+
+function syncTime(){
+  const n = new Date();
+  const q = "y=" + n.getFullYear() + "&m=" + (n.getMonth() + 1) + "&d=" + n.getDate() + "&h=" + n.getHours() + "&mi=" + n.getMinutes() + "&s=" + n.getSeconds();
+  fetch("/api/time?" + q).then(function(){ tick(); });
+}
+
+function saveLabel(id){
+  const el = document.getElementById("lab_" + id);
+  const text = (el.value || "").slice(0, 16);
+  fetch("/api/label?id=" + encodeURIComponent(id) + "&text=" + encodeURIComponent(text));
+}
+
+function fillPersons(){
+  const pick = document.getElementById("personPick");
+  const cur = pick.value;
+  pick.innerHTML = persons.map(function(p){
+    return "<option value=\"" + p.id + "\">" + p.id + " " + p.name + "</option>";
+  }).join("");
+  if(cur) pick.value = cur;
+}
+
+function addPerson(){
+  const name = (document.getElementById("personName").value || "").slice(0, 16);
+  if(!name) return;
+  fetch("/api/person?name=" + encodeURIComponent(name)).then(function(){ tick(); });
+}
+
+function renamePerson(){
+  const pid = document.getElementById("personPick").value;
+  const name = (document.getElementById("personName").value || "").slice(0, 16);
+  if(!pid || !name) return;
+  fetch("/api/person?id=" + encodeURIComponent(pid) + "&name=" + encodeURIComponent(name)).then(function(){ tick(); });
+}
+
+function assignPerson(id){
+  const el = document.getElementById("asg_" + id);
+  const pid = el ? el.value : "";
+  fetch("/api/assign?person=" + encodeURIComponent(pid) + "&id=" + encodeURIComponent(id)).then(function(){ tick(); });
+}
+
+function setSort(key){
+  if(sortKey === key) sortDir = -sortDir;
+  else { sortKey = key; sortDir = 1; }
+  renderHead();
+  renderTable();
+}
+
+function val(row, key){
+  const v = row[key];
+  return v == null ? "" : v;
+}
+
+function isNumber(v){
+  return /^-?\d+(\.\d+)?$/.test(String(v).trim());
+}
+
+function compareValues(a, b){
+  const av = val(a, sortKey);
+  const bv = val(b, sortKey);
+  if(isNumber(av) && isNumber(bv)) return parseFloat(av) - parseFloat(bv);
+  return String(av).localeCompare(String(bv), "cs");
+}
+
+function renderHead(){
+  const head = document.getElementById("head");
+  const filt = document.getElementById("filters");
+  head.innerHTML = COLS.map(function(c){
+    const mark = sortKey === c[0] ? (sortDir > 0 ? " ▲" : " ▼") : "";
+    return "<th onclick=\"setSort('" + c[0] + "')\">" + c[1] + mark + "</th>";
+  }).join("") + "<th>Ulozit</th><th>Osoba</th>";
+  if(!headReady){
+    filt.innerHTML = COLS.map(function(c){
+      return "<th><input class=\"flt\" data-k=\"" + c[0] + "\" value=\"" + (filters[c[0]] || "") + "\"></th>";
+    }).join("") + "<th></th><th></th>";
+    headReady = true;
+  }
+}
+
+document.addEventListener("click", function(ev){
+  const btn = ev.target.closest ? ev.target.closest("button[data-save]") : null;
+  if(btn) saveLabel(btn.getAttribute("data-save"));
+  const asg = ev.target.closest ? ev.target.closest("button[data-assign]") : null;
+  if(asg) assignPerson(asg.getAttribute("data-assign"));
+});
+
+document.addEventListener("input", function(ev){
+  if(ev.target.classList.contains("flt")){
+    filters[ev.target.getAttribute("data-k")] = ev.target.value;
+    renderTable();
+  }
+});
+
+function renderTable(){
+  const g = (document.getElementById("globalFilter").value || "").toLowerCase();
+  const pf = ((document.getElementById("personFilter") || {}).value || "").toLowerCase();
+  let rows = cache.filter(function(r){
+    const blob = COLS.map(function(c){ return String(val(r, c[0])).toLowerCase(); }).join(" ");
+    if(g && blob.indexOf(g) < 0) return false;
+    if(pf && String(val(r, "person")).toLowerCase().indexOf(pf) < 0) return false;
+    return COLS.every(function(c){
+      const f = (filters[c[0]] || "").toLowerCase();
+      return !f || String(val(r, c[0])).toLowerCase().indexOf(f) >= 0;
+    });
+  });
+  rows.sort(function(a, b){
+    return compareValues(a, b) * sortDir;
+  });
+  document.getElementById("devs").innerHTML = rows.map(function(r){
+    const cells = COLS.map(function(c){
+      if(c[0] === "label") return "<td><input maxlength=\"16\" id=\"lab_" + r.id + "\" value=\"" + (r.label || "") + "\"></td>";
+      const cls = (c[0] === "id" || c[0] === "info" || c[0] === "peer" || c[0] === "stable_id") ? " class=\"mono\"" : "";
+      return "<td" + cls + ">" + val(r, c[0]) + "</td>";
+    }).join("");
+    const opts = ["<option value=\"\">-</option>"].concat(persons.map(function(p){
+      const sel = (r.person && r.person === p.name) ? " selected" : "";
+      return "<option value=\"" + p.id + "\"" + sel + ">" + p.name + "</option>";
+    })).join("");
+    return "<tr>" + cells + "<td><button data-save=\"" + r.id + "\">Ulozit</button></td><td><select id=\"asg_" + r.id + "\">" + opts + "</select> <button data-assign=\"" + r.id + "\">Priradit</button></td></tr>";
+  }).join("");
+}
+
+let tickBusy = false;
+
+async function tick(){
+  if(tickBusy) return;
+  tickBusy = true;
+  try{
+    const res = await fetch("/api/state");
+    const text = await res.text();
+    if(!text || text.charAt(0) !== "{" || text.charAt(text.length - 1) !== "}"){
+      throw new Error("neuplny JSON");
+    }
+    const d = JSON.parse(text);
+    lastState = d;
+    lastStateAt = Date.now();
+    renderClock();
+    document.getElementById("meta").textContent = (d.wall || "cas neni") + "  boot " + d.boot + "  beh " + Math.round(d.uptime_s) + " s  " + d.mode + " " + d.ip + (d.ap ? "  AP " + d.ap : "");
+    document.getElementById("bleBtn").className = d.ble ? "" : "off";
+    document.getElementById("groupBtn").className = d.group_on ? "" : "off";
+    document.getElementById("timeBtn").className = d.time_synced ? "" : "off";
+    document.getElementById("stats").innerHTML =
+      "<span>Zarizeni: <b>" + d.devices.length + "</b></span>" +
+      "<span>BLE pakety: <b>" + d.ble_pkt + "</b></span>" +
+      "<span>CSV: <b>" + d.csv_rows + "</b> / " + d.csv_bytes + " B</span>" +
+      "<span>Cas sync: <b>" + (d.time_synced ? "ano" : "ne") + "</b></span>";
+    const active = document.activeElement;
+    const editing = active && active.id && (active.id.indexOf("lab_") === 0 || active.id.indexOf("asg_") === 0 || active.id === "personName" || active.id === "personPick");
+    const filtering = active && (active.id === "globalFilter" || active.id === "personFilter" || (active.classList && active.classList.contains("flt")));
+    persons = d.persons || [];
+    fillPersons();
+    if(!listPaused){
+      cache = d.devices || [];
+      if(!editing && !filtering) renderTable();
+    }
+    const g = d.debug || {};
+    document.getElementById("debug").textContent =
+      "BLE scan: " + (g.ble_scan ? "bezi" : "stoji") + "   fronta " + g.ble_q + "   posledni paket " + g.ble_age_ms + " ms\n" +
+      "BLE pakety: " + d.ble_pkt + "   zarizeni: " + d.devices.length + "\n" +
+      "AP klienti: " + g.stations + "   DNS " + g.dns + "   HTTP " + g.http + "\n" +
+      "CSV: " + d.csv_rows + " radku, " + d.csv_bytes + "/" + d.csv_limit + " B, zapis pred " + g.csv_age_s + " s\n" +
+      "RAM volna: " + g.mem + " B\n" +
+      "Chyba: " + (g.err || "-") + "\n" +
+      ((g.lines || []).join("\n"));
+  }catch(e){
+    if(!lastState){
+      document.getElementById("debug").textContent = "Chyba cteni stavu: " + e;
+    }
+  }finally{
+    tickBusy = false;
+  }
+}
+
+renderHead();
+setInterval(tick, 3000);
+setInterval(renderClock, 1000);
+tick();
+</script>
+</body>
+</html>

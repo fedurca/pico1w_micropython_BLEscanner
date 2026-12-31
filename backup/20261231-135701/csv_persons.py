@@ -1,0 +1,6 @@
+person,name,member
+P1,TestOsoba,BLE:24:58:7c
+P3,LF,G296
+P3,LF,BLE:54:db:60:13:dd:80
+P2,SOC,BLE:24:58:7c:1e:07:35
+P2,SOC,SN:R351ZEB5HG7A0913

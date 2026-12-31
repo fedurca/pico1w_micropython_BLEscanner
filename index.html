@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wukong BLE logger</title>
+<style>
+body{margin:0;background:#10141a;color:#e8eef5;font-family:Segoe UI,system-ui,sans-serif}
+header{padding:14px 16px;background:#18202b;border-bottom:1px solid #2a3646}
+h1{margin:0;font-size:22px}
+h2{margin:0 0 8px;font-size:16px}
+main{padding:12px;display:grid;gap:12px}
+main>*{min-width:0}
+[hidden]{display:none!important}
+.sub{color:#9fb0c3;font-size:13px;margin-top:4px}
+.card{background:#18202b;border-radius:12px;padding:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center}
+button{border:0;border-radius:8px;padding:8px 12px;background:#2d6cdf;color:white;font-weight:600}
+button.off{background:#5a6572}
+button.sure{background:#c0392b}
+a{color:#8db8ff}
+table{border-collapse:collapse;font-size:12px}
+th,td{padding:4px;border-bottom:1px solid #2a3646;text-align:left;vertical-align:top}
+th{color:#9fb0c3;cursor:pointer;white-space:nowrap}
+input:not([type=checkbox]),select{box-sizing:border-box;background:#0d1218;color:#e8eef5;border:1px solid #2a3646;border-radius:4px;padding:4px;font-size:16px}
+table input:not([type=checkbox]),table select{font-size:12px;width:100%;min-width:70px}
+.search{flex:1 1 220px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all;min-width:110px}
+.wrap{overflow:auto}
+#debug{background:#0d1218;color:#9fe7b0;font-family:ui-monospace,Menlo,monospace;font-size:12px;padding:8px;border-radius:8px;white-space:pre-wrap}
+#msg{color:#ffb4a8;font-size:14px;min-height:18px;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+<h1>Wukong BLE logger</h1>
+<div class="sub" id="clock">Načítám…</div>
+<div class="sub" id="meta"></div>
+<div id="msg"></div>
+<div class="row" id="pinRow" hidden><input id="pin" type="password" placeholder="PIN"><button data-do="pin">Použít PIN</button></div>
+</header>
+<main>
+<section class="card">
+<div class="row">
+<button data-do="ble" id="ble">BLE sken</button>
+<button data-do="scan" id="scan">Aktivní sken</button>
+<button data-do="group" id="group">Seskupit anonymní MAC</button>
+<button data-do="sound" id="sound">Zvuk</button>
+<button data-do="time" id="time">Synchronizovat čas z klienta</button>
+<button data-do="pause" id="pause">Zastavit změny seznamu</button>
+</div>
+<div id="debug">Čekám na první stav…</div>
+</section>
+<section class="card">
+<h2>Zařízení v okolí</h2>
+<div class="row">
+<input class="search" id="search" placeholder="Hledat ve všech sloupcích">
+<input class="search" id="who" placeholder="Filtrovat podle jména osoby">
+</div>
+<div class="wrap">
+<table>
+<thead><tr id="head"></tr><tr id="filters"></tr></thead>
+<tbody id="devs"></tbody>
+</table>
+</div>
+</section>
+<section class="card">
+<h2>Osoby</h2>
+<div class="wrap"><table><tbody id="persons"></tbody></table></div>
+<div class="row" style="margin-top:8px">
+<input id="newPerson" maxlength="16" placeholder="Jméno nové osoby">
+<button data-do="addPerson">Založit osobu</button>
+</div>
+</section>
+<section class="card">
+<h2>Data</h2>
+<div class="row"><a href="/api/history" download="historie.csv">Celá historie s časem</a> <span id="files" class="sub"></span></div>
+<div class="row">
+<button data-do="flush">Uložit hned na flash</button>
+<button data-do="files" class="off">Vypsat soubory</button>
+<button data-do="clearHistory" class="off">Smazat historii</button>
+<button data-do="clearDevices" class="off">Zapomenout zařízení</button>
+</div>
+<h2>Klíče IRK</h2>
+<div class="sub">Podle klíče Pico pozná telefon nebo hodinky i po změně MAC. Klíč zařízení se stejným Apple účtem je v Klíčence na Macu.</div>
+<div class="row" id="keys" style="margin-top:8px"></div>
+<div class="row">
+<input id="irkName" maxlength="24" placeholder="Název zařízení">
+<input class="search" id="irkKey" placeholder="IRK, 32 znaků hex nebo base64">
+<button data-do="irk">Uložit klíč</button>
+</div>
+</section>
+</main>
+<script>
+const COLS = [
+  ["label","Popis"],["person","Osoba"],["alert","Hlídat"],["id","Zařízení"],["name","Název"],["vendor","Výrobce"],
+  ["kind","Druh"],["stable","Stabilní ID"],["detail","Podrobnosti"],["presence","Přítomnost"],
+  ["rssi","RSSI"],["best","Nej RSSI"],["hist","Průběh RSSI"],["packets","Pakety"],["bytes","Bajty"],
+  ["first","Poprvé"],["last","Naposledy"],["fboot","První boot"],["lboot","Poslední boot"],
+  ["macs","MAC adresy"],["count","Počet MAC"],["conf","Jistota"],["type","Typ adresy"],["dev","Číslo v historii"]
+];
+const MONO = ["id","stable","detail","macs"];
+const TYPES = ["veřejná","stálá náhodná","mění se","mění se, bez klíče"];
+const $ = id => document.getElementById(id);
+const when = new Intl.DateTimeFormat("cs-CZ", {day:"numeric",month:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+let state = null, stateAt = 0, rows = [], persons = [], filters = {};
+let sortKey = "last", sortDir = -1, paused = false, busy = false, pin = "", msgAt = 0;
+let drawnPersons = "", stale = true; // what the page shows and whether the table waits for a redraw
+
+// Names and other texts come from the air or from other clients. Never insert them raw.
+const ESC = {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"};
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ESC[c]);
+
+function span(s){
+  s = Math.max(0, Math.round(s));
+  return Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}
+
+// Times are [boot, seconds]. The clock may be set later, so only the browser turns them into dates.
+function moment(t){
+  const start = state.boots[t[0]];
+  return start ? when.format((start + t[1]) * 1000) : "boot " + t[0] + " +" + span(t[1]);
+}
+
+function text(r, key){
+  if(key === "first" || key === "last") return moment(r[key]);
+  if(key === "type") return TYPES[r.type];
+  if(key === "hist") return r.hist.map(v => "▁▂▃▄▅▆▇█"[Math.max(0, Math.min(7, Math.floor((v + 100) / 8)))]).join("");
+  if(key === "alert") return r.alert ? "ano" : "";
+  if(key === "dev") return r.dev || "";
+  if(key === "conf") return r.conf ? r.conf + " %" : "";
+  return String(r[key]);
+}
+
+function sortable(r){
+  const v = r[sortKey];
+  if(sortKey === "first" || sortKey === "last") return v[0] * 1e8 + v[1];
+  return sortKey === "hist" ? r.rssi : v;
+}
+
+function say(message){
+  $("msg").textContent = message;
+  msgAt = Date.now();
+}
+
+async function ask(url, options){
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), 10000);
+  try{
+    const res = await fetch(url, Object.assign({signal: stop.signal}, options));
+    return JSON.parse(await res.text());
+  }finally{
+    clearTimeout(timer);
+  }
+}
+
+async function post(name, args){
+  const headers = {"X-Wukong": "1"};
+  if(pin) headers["X-Pin"] = encodeURIComponent(pin);
+  let out;
+  try{
+    out = await ask("/api/" + name + "?" + new URLSearchParams(args || {}), {method: "POST", headers: headers});
+  }catch(e){
+    out = {ok: 0, err: "Pico neodpovědělo, zkus to znovu"};
+  }
+  if(!out.ok){
+    if(out.err === "PIN"){
+      $("pinRow").hidden = false;
+      say("Změny chrání PIN. Zadej ho a akci zopakuj.");
+    }else{
+      say("Nepovedlo se: " + out.err);
+    }
+  }
+  await tick();
+  return out.ok;
+}
+
+// The browser window of a captive portal has no confirm(), so the button asks for a second tap.
+function sure(btn){
+  if(btn.classList.contains("sure")) return true;
+  const label = btn.textContent;
+  btn.textContent = "Opravdu? Klepni znovu";
+  btn.classList.add("sure");
+  setTimeout(() => { btn.textContent = label; btn.classList.remove("sure"); }, 4000);
+  return false;
+}
+
+const DO = {
+  ble: () => post("ble", {on: state.ble ? 0 : 1}),
+  scan: () => post("scan", {mode: state.scan === "active" ? "passive" : "active"}),
+  group: () => post("group", {on: state.group ? 0 : 1}),
+  sound: () => post("sound", {on: state.sound ? 0 : 1}),
+  time: () => post("time", {now: Math.round(Date.now() / 1000)}),
+  flush: () => post("flush").then(ok => { if(ok) say("Uloženo."); }),
+  pause: () => {
+    paused = !paused;
+    $("pause").textContent = paused ? "Obnovit změny seznamu" : "Zastavit změny seznamu";
+    $("pause").className = paused ? "off" : "";
+    tick();
+  },
+  pin: () => { pin = $("pin").value; $("pinRow").hidden = true; say("PIN použiju u další změny."); },
+  addPerson: () => post("person", {name: $("newPerson").value}).then(ok => { if(ok) $("newPerson").value = ""; }),
+  deletePerson: btn => { if(sure(btn)) post("person", {id: btn.dataset.id, delete: 1}); },
+  irk: () => post("irk", {name: $("irkName").value, key: $("irkKey").value}).then(ok => { if(ok) $("irkName").value = $("irkKey").value = ""; }),
+  deleteIrk: btn => { if(sure(btn)) post("irk", {name: btn.dataset.id}); },
+  clearHistory: btn => { if(sure(btn)) post("clear", {what: "history", confirm: "yes"}).then(ok => { if(ok) say("Historie je smazaná."); }); },
+  clearDevices: btn => { if(sure(btn)) post("clear", {what: "devices", confirm: "yes"}).then(ok => { if(ok) say("Zařízení jsou zapomenutá."); }); },
+  files: async () => {
+    try{
+      const list = await ask("/api/files");
+      $("files").innerHTML = list.map(f => "<a href=\"/api/download?file=" + esc(f[0]) + "\" download=\"" + esc(f[0]) + "\">" + esc(f[0]) + "</a> " + esc(f[1]) + " B").join(", ");
+    }catch(e){
+      say("Seznam souborů se nenačetl, zkus to znovu.");
+    }
+  }
+};
+
+function drawHead(){
+  $("head").innerHTML = COLS.map(c => "<th data-sort=\"" + c[0] + "\">" + c[1] + (sortKey === c[0] ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>").join("");
+}
+
+function drawRows(){
+  stale = false;
+  const all = $("search").value.toLowerCase();
+  const who = $("who").value.toLowerCase();
+  const active = COLS.filter(c => filters[c[0]]);
+  const shown = rows.filter(r => {
+    if(who && r.person.toLowerCase().indexOf(who) < 0) return false;
+    if(all && !COLS.some(c => text(r, c[0]).toLowerCase().indexOf(all) >= 0)) return false;
+    return active.every(c => text(r, c[0]).toLowerCase().indexOf(filters[c[0]]) >= 0);
+  });
+  shown.sort((a, b) => {
+    const x = sortable(a), y = sortable(b);
+    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "cs")) * sortDir;
+  });
+  $("devs").innerHTML = shown.map(r => {
+    const id = " data-id=\"" + esc(r.id) + "\"";
+    return "<tr>" + COLS.map(c => {
+      const key = c[0];
+      if(key === "label") return "<td><input data-set=\"label\" maxlength=\"16\"" + id + " value=\"" + esc(r.label) + "\"></td>";
+      if(key === "alert") return "<td><input type=\"checkbox\" data-set=\"alert\"" + id + (r.alert ? " checked" : "") + "></td>";
+      if(key === "person") return "<td><select data-set=\"assign\"" + id + "><option value=\"-\">-</option>" + persons.map(p =>
+        "<option value=\"" + esc(p[0]) + "\"" + (p[1] === r.person ? " selected" : "") + ">" + esc(p[1]) + "</option>").join("") + "</select></td>";
+      const hint = key === "hist" ? " title=\"" + esc(r.hist.join(" ")) + "\"" : "";
+      return "<td" + hint + (MONO.indexOf(key) >= 0 ? " class=\"mono\"" : "") + ">" + esc(text(r, key)) + "</td>";
+    }).join("") + "</tr>";
+  }).join("");
+}
+
+function drawPersons(){
+  drawnPersons = JSON.stringify(persons);
+  $("persons").innerHTML = persons.map(p => {
+    const id = " data-id=\"" + esc(p[0]) + "\"";
+    return "<tr><td><input data-set=\"rename\" maxlength=\"16\"" + id + " value=\"" + esc(p[1]) + "\"></td>" +
+      "<td><label><input type=\"checkbox\" data-set=\"alert\"" + id + (p[2] ? " checked" : "") + "> hlídat příchod a odchod</label></td>" +
+      "<td class=\"mono\">" + esc(p[3].join(" ") || "bez zařízení") + "</td>" +
+      "<td><button class=\"off\" data-do=\"deletePerson\"" + id + ">Smazat</button></td></tr>";
+  }).join("");
+}
+
+function drawClock(){
+  if(!state) return;
+  const age = (Date.now() - stateAt) / 1000;
+  $("clock").textContent = (state.utc ? when.format((state.utc + age) * 1000) : "Čas není nastavený") +
+    " · běh " + span(state.uptime_s + age) + (age > 15 ? " · spojení vypadlo před " + Math.round(age) + " s" : "");
+  if(msgAt && Date.now() - msgAt > 8000){ $("msg").textContent = ""; msgAt = 0; }
+}
+
+function drawState(){
+  const d = state, g = d.debug;
+  $("meta").textContent = ["boot " + d.boot, d.mode + " " + d.ip, "síť " + d.ssid, "řádků " + d.rows.length, "pakety " + d.ble_pkt].join(" · ");
+  ["ble", "group", "sound"].forEach(key => { $(key).className = d[key] ? "" : "off"; });
+  $("scan").textContent = d.scan === "active" ? "Aktivní sken" : "Pasivní sken";
+  $("time").className = d.utc ? "off" : "";
+  $("debug").textContent =
+    "BLE sken: " + (g.scanning ? "běží" : "stojí") + ", poslední paket před " + g.silent_s + " s\n" +
+    "Pakety: " + d.ble_pkt + ", ztracené " + d.ble_dropped + ", vadné " + d.ble_errors + "\n" +
+    "Web: spojení " + g.clients + ", dotazů " + g.http + ", DNS " + g.dns + "\n" +
+    "CSV: " + d.csv_bytes + " z " + d.csv_limit + " B, uloženo před " + span(d.uptime_s - d.saved_up) + "\n" +
+    "Volná RAM: " + g.mem + " B, volná flash: " + d.fs_free + " B\n" +
+    "Poslední chyba: " + (g.err || "žádná");
+  $("keys").innerHTML = d.irk.map(name => "<span>" + esc(name) + "</span><button class=\"off\" data-do=\"deleteIrk\" data-id=\"" + esc(name) + "\">Smazat</button>").join("");
+}
+
+// Redrawing would throw away the text being typed or selected.
+function inUse(el){
+  const marked = document.getSelection();
+  return el.contains(document.activeElement) || (marked && !marked.isCollapsed && el.contains(marked.anchorNode));
+}
+
+async function tick(){
+  if(busy) return;
+  busy = true;
+  try{
+    const d = await ask("/api/state");
+    const before = JSON.stringify(persons);
+    state = d;
+    stateAt = Date.now();
+    persons = d.persons;
+    const fresh = d.rows.map(row => {
+      const r = {};
+      d.cols.forEach((key, i) => { r[key] = row[i]; });
+      r.fboot = r.first[0];
+      r.lboot = r.last[0];
+      return r;
+    });
+    stale = stale || !paused || before !== JSON.stringify(persons);
+    if(paused){
+      // The list stands still, only own changes are taken over.
+      rows.forEach(r => {
+        const now = fresh.find(f => f.id === r.id);
+        if(now) ["label", "person", "alert"].forEach(key => {
+          stale = stale || r[key] !== now[key];
+          r[key] = now[key];
+        });
+      });
+    }else{
+      rows = fresh;
+    }
+    if(!document.querySelector("button.sure")) drawState();
+    if(drawnPersons !== JSON.stringify(persons) && !inUse($("persons"))) drawPersons();
+    if(stale && !inUse($("devs"))) drawRows();
+  }catch(e){
+    if(!state) $("debug").textContent = "Stav se nenačetl: " + e;
+  }finally{
+    busy = false;
+    drawClock();
+  }
+}
+
+document.addEventListener("click", ev => {
+  const btn = ev.target.closest("[data-do]");
+  if(btn && (state || btn.dataset.do === "pin")){
+    btn.blur();
+    DO[btn.dataset.do](btn);
+  }
+  const th = ev.target.closest("[data-sort]");
+  if(th){
+    if(sortKey === th.dataset.sort) sortDir = -sortDir;
+    else { sortKey = th.dataset.sort; sortDir = 1; }
+    drawHead();
+    drawRows();
+  }
+});
+
+document.addEventListener("change", ev => {
+  const el = ev.target, id = el.dataset.id;
+  if(!el.dataset.set) return;
+  el.blur();
+  if(el.dataset.set === "label") post("label", {id: id, text: el.value});
+  if(el.dataset.set === "assign") post("assign", {id: id, person: el.value});
+  if(el.dataset.set === "alert") post("alert", {id: id, on: el.checked ? 1 : 0});
+  if(el.dataset.set === "rename") post("person", {id: id, name: el.value});
+});
+
+document.addEventListener("keydown", ev => { if(ev.key === "Enter" && ev.target.dataset.set) ev.target.blur(); });
+
+document.addEventListener("input", ev => {
+  if(ev.target.dataset.filter) filters[ev.target.dataset.filter] = ev.target.value.toLowerCase();
+  if(ev.target.dataset.filter || ev.target.id === "search" || ev.target.id === "who") drawRows();
+});
+
+drawHead();
+$("filters").innerHTML = COLS.map(c => "<th><input data-filter=\"" + c[0] + "\"></th>").join("");
+setInterval(tick, 3000);
+setInterval(drawClock, 1000);
+tick();
+</script>
+</body>
+</html>

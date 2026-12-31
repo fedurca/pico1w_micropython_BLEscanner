@@ -1,0 +1,14 @@
+{
+  "wifi_ssid": "",
+  "wifi_pass": "",
+  "ap_ssid": "Wukong BLE",
+  "ap_pass": "zmen-toto-heslo",
+  "pin": "",
+  "irk": {},
+  "scan": "active",
+  "group": true,
+  "sound": true,
+  "leds": false,
+  "syslog": "",
+  "debug": false
+}

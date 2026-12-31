@@ -1,0 +1,58 @@
+group,mac,profile
+G30,c9:47:0b:71:5e:6f,Apple FindMy
+G33,29:a8:7b:1a:5f:f3,Microsoft
+G32,5b:bf:29:b0:4a:bc,Apple AirPlay
+G35,69:b2:32:41:57:97,Apple t16
+G34,e6:a9:41:5f:8d:ab,Apple AirPods
+G31,c8:45:b5:d4:65:93,Apple FindMy
+G31,eb:db:10:53:cd:a1,Apple FindMy
+G36,e1:f2:6c:2f:2f:c9,Apple FindMy
+G39,40:57:c7:f5:03:69,Apple Nearby
+G38,e5:3a:0c:ae:99:c6,Apple FindMy
+G37,6a:cf:7e:9e:60:c2,Apple Nearby
+BLE:24:58:7c,24:58:7c:1e:07:35,0xb5b5
+G48,62:cd:ba:e8:d3:e1,fe9f
+BLE:94:02:30,94:02:30:1d:57:09,SCAN_RSP
+G49,1a:17:4c:a0:09:75,Microsoft
+BLE:b0:38:e2,b0:38:e2:54:04:8b,SCAN_RSP
+G2,59:f9:4d:16:e8:9d,Samsung
+G3,4d:ad:fd:08:69:9f,fe9f
+G54,49:a0:49:75:7d:7c,Samsung
+G13,31:ea:1a:f3:44:cf,fef3
+G1,57:6c:b9:c8:3a:ca,Apple Handoff
+G6,f1:cd:44:63:5c:ee,Apple FindMy
+G7,60:e6:79:44:b9:eb,Apple Nearby
+G4,0f:a2:ee:c2:81:f6,Microsoft
+G5,2a:7a:06:3d:52:e9,Microsoft
+G12,63:b8:01:e1:de:22,Apple Nearby
+G11,41:72:8c:40:b4:0e,Apple AirPlay
+G8,40:c1:69:54:13:5a,SCAN_RSP
+G19,16:8b:a8:e6:eb:9c,Microsoft
+G18,7b:e5:2a:eb:4e:46,fe9f
+G10,36:0a:cb:44:8b:e4,Microsoft
+G16,0c:66:cd:f1:9f:b2,fcf1
+G9,42:61:ce:69:c9:20,Apple Nearby
+G14,02:c6:73:aa:de:63,Microsoft
+G17,51:10:30:81:7a:09,fe9f
+BLE:44:73:d6,44:73:d6:8c:3a:cb,SCAN_RSP
+G50,7c:d7:62:de:ed:f7,fe9f
+G51,48:b4:78:23:1f:e8,Samsung
+G51,65:54:b6:c4:4d:6a,Samsung
+G52,0f:2c:27:1d:d4:97,fef3
+G53,0d:dc:c1:78:5a:7a,Microsoft
+G55,06:c3:2a:68:ed:88,fef3
+G56,c3:c5:f1:87:a3:44,Apple FindMy
+G57,7a:bd:7e:e8:39:e2,Google
+G58,71:9e:8d:12:e3:a2,SCAN_RSP
+G59,4b:ee:30:4f:5b:a7,SCAN_RSP
+G60,ce:b8:9c:48:e4:ae,fcb2
+G46,30:c1:48:09:57:14,Microsoft
+G47,64:e6:aa:7d:07:29,Apple Nearby
+G44,18:4e:50:d6:7c:49,fcf1
+G45,19:d4:82:94:6c:65,Microsoft
+G42,16:53:57:ea:a8:74,Microsoft
+G43,49:d0:11:be:10:d8,Apple AirPlay
+G40,1e:86:7d:31:a3:30,Microsoft
+G41,75:66:20:68:7b:94,Apple Nearby
+G61,44:c0:83:a3:4b:9f,fd69
+G62,4a:d5:da:14:0c:6e,Apple AirPods
