@@ -114,6 +114,12 @@ class BLE:
         self.on = False
         self.handler = None
         self.scans = []
+        self.configs = []
+        self.services = []
+        self.advs = []
+        self.connects = []
+        self.paired = []
+        self.disconnected = []
 
     def active(self, on=None):
         if on is not None:
@@ -123,8 +129,26 @@ class BLE:
     def irq(self, handler):
         self.handler = handler
 
+    def config(self, *args, **kwargs):
+        self.configs.append((args, kwargs))
+
+    def gatts_register_services(self, services):
+        self.services.append(services)
+
     def gap_scan(self, *args):
         self.scans.append(args)
+
+    def gap_advertise(self, *args, **kwargs):
+        self.advs.append((args, kwargs))
+
+    def gap_connect(self, *args):
+        self.connects.append(args)
+
+    def gap_disconnect(self, handle):
+        self.disconnected.append(handle)
+
+    def gap_pair(self, handle):
+        self.paired.append(handle)
 
 
 class WLAN:
@@ -206,7 +230,7 @@ _module("micropython", const=lambda x: x, alloc_emergency_exception_buf=lambda n
 _module("machine", Pin=Pin, PWM=PWM, RTC=RTC, WDT=WDT, Timer=Timer, mem32=mem32, reset=reset)
 _module("cryptolib", aes=Aes)
 _module("neopixel", NeoPixel=NeoPixel)
-_module("bluetooth", BLE=BLE)
+_module("bluetooth", BLE=BLE, UUID=lambda x: x)
 _module("network", WLAN=WLAN, STA_IF=0, AP_IF=1, hostname=lambda *a: None)
 _module("ntptime", settime=lambda: None, host="", time=lambda: 1790000000)
 _module(

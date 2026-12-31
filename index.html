@@ -48,6 +48,7 @@ table input:not([type=checkbox]),table select{font-size:12px;width:100%;min-widt
 <button data-do="sound" id="sound">Zvuk</button>
 <button data-do="time" id="time">Synchronizovat čas z klienta</button>
 <button data-do="pause" id="pause">Zastavit změny seznamu</button>
+<button data-do="pair" id="pair" class="off">Povolit párování</button>
 </div>
 <div id="debug">Čekám na první stav…</div>
 </section>
@@ -56,6 +57,7 @@ table input:not([type=checkbox]),table select{font-size:12px;width:100%;min-widt
 <div class="row">
 <input class="search" id="search" placeholder="Hledat ve všech sloupcích">
 <input class="search" id="who" placeholder="Filtrovat podle jména osoby">
+<label><input type="checkbox" id="pairedOnly"> Jen spárovaná</label>
 </div>
 <div class="wrap">
 <table>
@@ -74,7 +76,7 @@ table input:not([type=checkbox]),table select{font-size:12px;width:100%;min-widt
 </section>
 <section class="card">
 <h2>Data</h2>
-<div class="row"><a href="/api/history" download="historie.csv">Celá historie s časem</a> <span id="files" class="sub"></span></div>
+<div class="row"><a href="/api/history" download="historie.csv">Celá historie s časem</a> <a href="/api/history?paired=1" download="historie-sparovana.csv">Historie jen spárovaných</a> <span id="files" class="sub"></span></div>
 <div class="row">
 <button data-do="flush">Uložit hned na flash</button>
 <button data-do="files" class="off">Vypsat soubory</button>
@@ -93,7 +95,7 @@ table input:not([type=checkbox]),table select{font-size:12px;width:100%;min-widt
 </main>
 <script>
 const COLS = [
-  ["label","Popis"],["person","Osoba"],["alert","Hlídat"],["id","Zařízení"],["name","Název"],["vendor","Výrobce"],
+  ["label","Popis"],["person","Osoba"],["alert","Hlídat"],["pair","Párovat"],["id","Zařízení"],["name","Název"],["vendor","Výrobce"],
   ["kind","Druh"],["stable","Stabilní ID"],["detail","Podrobnosti"],["presence","Přítomnost"],
   ["rssi","RSSI"],["best","Nej RSSI"],["hist","Průběh RSSI"],["packets","Pakety"],["bytes","Bajty"],
   ["first","Poprvé"],["last","Naposledy"],["fboot","První boot"],["lboot","Poslední boot"],
@@ -127,6 +129,7 @@ function text(r, key){
   if(key === "type") return TYPES[r.type];
   if(key === "hist") return r.hist.map(v => "▁▂▃▄▅▆▇█"[Math.max(0, Math.min(7, Math.floor((v + 100) / 8)))]).join("");
   if(key === "alert") return r.alert ? "ano" : "";
+  if(key === "pair") return r.stable.startsWith("IRK:") ? "spárováno" : "";
   if(key === "dev") return r.dev || "";
   if(key === "conf") return r.conf ? r.conf + " %" : "";
   return String(r[key]);
@@ -192,6 +195,8 @@ const DO = {
   sound: () => post("sound", {on: state.sound ? 0 : 1}),
   time: () => post("time", {now: Math.round(Date.now() / 1000)}),
   flush: () => post("flush").then(ok => { if(ok) say("Uloženo."); }),
+  pair: () => post("pair", state.pair && state.pair.mode !== "off" ? {stop: 1} : {}).then(ok => { if(ok) say(state.pair.mode !== "off" ? "Párování spuštěno na 2 minuty." : "Párování zastaveno."); }),
+  pairDev: btn => post("pair", {id: btn.dataset.id}).then(ok => { if(ok) say("Posílám párovací výzvu…"); }),
   pause: () => {
     paused = !paused;
     $("pause").textContent = paused ? "Obnovit změny seznamu" : "Zastavit změny seznamu";
@@ -223,8 +228,10 @@ function drawRows(){
   stale = false;
   const all = $("search").value.toLowerCase();
   const who = $("who").value.toLowerCase();
+  const pairedOnly = $("pairedOnly").checked;
   const active = COLS.filter(c => filters[c[0]]);
   const shown = rows.filter(r => {
+    if(pairedOnly && !r.stable.startsWith("IRK:")) return false;
     if(who && r.person.toLowerCase().indexOf(who) < 0) return false;
     if(all && !COLS.some(c => text(r, c[0]).toLowerCase().indexOf(all) >= 0)) return false;
     return active.every(c => text(r, c[0]).toLowerCase().indexOf(filters[c[0]]) >= 0);
@@ -239,6 +246,7 @@ function drawRows(){
       const key = c[0];
       if(key === "label") return "<td><input data-set=\"label\" maxlength=\"16\"" + id + " value=\"" + esc(r.label) + "\"></td>";
       if(key === "alert") return "<td><input type=\"checkbox\" data-set=\"alert\"" + id + (r.alert ? " checked" : "") + "></td>";
+      if(key === "pair") return r.stable.startsWith("IRK:") ? "<td>spárováno</td>" : "<td><button class=\"off\" data-do=\"pairDev\"" + id + ">Spárovat</button></td>";
       if(key === "person") return "<td><select data-set=\"assign\"" + id + "><option value=\"-\">-</option>" + persons.map(p =>
         "<option value=\"" + esc(p[0]) + "\"" + (p[1] === r.person ? " selected" : "") + ">" + esc(p[1]) + "</option>").join("") + "</select></td>";
       const hint = key === "hist" ? " title=\"" + esc(r.hist.join(" ")) + "\"" : "";
@@ -272,12 +280,17 @@ function drawState(){
   ["ble", "group", "sound"].forEach(key => { $(key).className = d[key] ? "" : "off"; });
   $("scan").textContent = d.scan === "active" ? "Aktivní sken" : "Pasivní sken";
   $("time").className = d.utc ? "off" : "";
+  if(d.pair){
+    $("pair").className = d.pair.mode !== "off" ? "" : "off";
+    $("pair").textContent = d.pair.mode !== "off" ? "Zastavit párování" : "Povolit párování";
+  }
   $("debug").textContent =
     "BLE sken: " + (g.scanning ? "běží" : "stojí") + ", poslední paket před " + g.silent_s + " s\n" +
     "Pakety: " + d.ble_pkt + ", ztracené " + d.ble_dropped + ", vadné " + d.ble_errors + "\n" +
     "Web: spojení " + g.clients + ", dotazů " + g.http + ", DNS " + g.dns + "\n" +
     "CSV: " + d.csv_bytes + " z " + d.csv_limit + " B, uloženo před " + span(d.uptime_s - d.saved_up) + "\n" +
     "Volná RAM: " + g.mem + " B, volná flash: " + d.fs_free + " B, " + Math.floor(100 * d.fs_free / d.fs_total) + " % (hlídá se 20 %)\n" +
+    "Párování: " + (d.pair ? d.pair.mode + (d.pair.msg ? " (" + d.pair.msg + ")" : "") : "off") + "\n" +
     "Poslední chyba: " + (g.err || "žádná");
   $("keys").innerHTML = d.irk.map(name => "<span>" + esc(name) + "</span><button class=\"off\" data-do=\"deleteIrk\" data-id=\"" + esc(name) + "\">Smazat</button>").join("");
 }
@@ -345,6 +358,7 @@ document.addEventListener("click", ev => {
 
 document.addEventListener("change", ev => {
   const el = ev.target, id = el.dataset.id;
+  if(el.id === "pairedOnly"){ drawRows(); return; }
   if(!el.dataset.set) return;
   el.blur();
   if(el.dataset.set === "label") post("label", {id: id, text: el.value});

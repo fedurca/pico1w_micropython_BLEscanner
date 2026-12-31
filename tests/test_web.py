@@ -166,10 +166,18 @@ class Server(unittest.TestCase):
 
     def test_history_with_time(self):
         self.store.set_time(1790000000, "client")
-        self.store.add_history(["1,60,3,5,-70,-65,-60,1\n", "1,120,Nearby,5,,,,4\n"])
-        rows = self.ask("GET", "/api/history")[1].decode().split("\n")
-        self.assertTrue(rows[0].startswith("utc,boot,uptime_s"))
+        self.store.replace(self.store.DEVICES, [
+            "dev,id,vendor,kind,name,first_boot,first_uptime\n",
+            "3,IRK:iPhone,Apple,Nearby,,1,0\n",
+            "4,BLE:aa:bb:cc:dd:ee:ff,Apple,Nearby,,1,0\n",
+        ])
+        self.store.add_history(["1,60,3,5,-70,-65,-60,1\n", "1,90,4,2,-80,-75,-70,1\n", "1,120,Nearby,5,,,,4\n"])
+        rows = self.ask("GET", "/api/history")[1].decode().strip().split("\n")
+        self.assertEqual(len(rows), 4)
         self.assertTrue(rows[1].startswith("1790000060,1,60,3,"))
+        paired = self.ask("GET", "/api/history?paired=1")[1].decode().strip().split("\n")
+        self.assertEqual(len(paired), 2)
+        self.assertTrue(paired[1].startswith("1790000060,1,60,3,"))
 
     def test_clear_needs_confirmation(self):
         self.assertEqual(self.post("/api/clear?what=devices")[0], 400)

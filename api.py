@@ -31,6 +31,7 @@ SHORT = {
     "ASSIGN": ("POST", "assign", ("person", "id")),
     "ALERT": ("POST", "alert", ("id", "on")),
     "IRK": ("POST", "irk", ("name", "key")),
+    "PAIR": ("POST", "pair", ("id",)),
     "BLE": ("POST", "ble", ("on",)),
     "GROUP": ("POST", "group", ("on",)),
     "SCAN": ("POST", "scan", ("mode",)),
@@ -83,6 +84,7 @@ def state():
         "fs_total": total,
         "saved_up": saved_up,
         "irk": list(store.config["irk"]),
+        "pair": {"mode": radio.pair_mode, "msg": radio.pair_msg},
         "persons": [[pid, name, pid in people.alerts, people.members(pid)] for pid, name in people.persons.items()],
         "debug": {
             "scanning": radio.scanning,
@@ -113,16 +115,21 @@ def _file(name):
             yield piece
 
 
-def _history():
-    """All history files as one table with the time added."""
+def _history(paired_only=False):
+    """All history files as one table with the time added. With paired_only, only IRK devices."""
+    allowed = None
+    if paired_only:
+        allowed = {row["dev"] for row in store.table(store.DEVICES) if row["id"].startswith("IRK:")}
     yield "utc," + store.HIST_HEADER
     for name, _ in store.csv_files():
         if name.startswith("csv_hist_"):
             lines = store.lines(name)
             try:
                 for line in lines:
-                    parts = line.split(",", 2)
-                    if parts[0] != "boot" and len(parts) == 3:
+                    parts = line.split(",", 3)
+                    if parts[0] != "boot" and len(parts) >= 3:
+                        if allowed is not None and parts[2] not in allowed:
+                            continue
                         yield "%d,%s\n" % (store.utc(int(parts[0]), int(parts[1])), line)
             finally:
                 lines.close()  # the download may end in the middle of the file
@@ -204,6 +211,25 @@ def _time(args):
     return {"utc": store.utc(store.boot, store.up)} if store.set_time(int(args["now"]), "client") else None
 
 
+def _pair(args):
+    """Start advertising for pairing, connect to a specific device, or stop pairing."""
+    if args.get("stop") == "1":
+        radio.pair_stop("párování zastaveno")
+        return {"mode": radio.pair_mode}
+    row_id = args.get("id", "")
+    if row_id:
+        found = identity.find(row_id)
+        if not found:
+            return None
+        found.sort(key=lambda o: (o[identity._LBOOT], o[identity._LUP]), reverse=True)
+        r = found[0]
+        name = args.get("name") or r[identity._LABEL] or r[identity._NAME] or row_id.replace(":", "")
+        radio.pair_connect(r[identity._TYPE], r[identity._ADDR], name)
+        return {"mode": radio.pair_mode, "id": row_id}
+    radio.pair_advertise(args.get("name", ""))
+    return {"mode": radio.pair_mode}
+
+
 def _irk(args):
     name = store.clean(args["name"], 24)
     if not name:
@@ -262,7 +288,7 @@ def _clear(args):
 
 
 ACTIONS = {
-    "time": _time, "label": _label, "person": _person, "assign": _assign, "alert": _alert, "irk": _irk, "ble": _ble,
+    "time": _time, "label": _label, "person": _person, "assign": _assign, "alert": _alert, "irk": _irk, "pair": _pair, "ble": _ble,
     "group": _group, "scan": _scan, "sound": _sound, "flush": _flush, "clear": _clear,
 }
 
@@ -278,7 +304,7 @@ def request(method, name, args):
         if name == "files":
             return 200, "application/json", _pieces(store.csv_files())
         if name == "history":
-            return 200, "text/csv; charset=utf-8", _history()
+            return 200, "text/csv; charset=utf-8", _history(args.get("paired") == "1")
         if name == "download":
             wanted = args.get("file")
             if any(item[0] == wanted for item in store.csv_files()):
