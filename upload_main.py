@@ -146,10 +146,13 @@ class Pico:
         time.sleep(0.3)
 
     def command(self, line, timeout=20):
-        """Send a command to the running firmware and return its JSON reply."""
+        """Send a command to the running firmware and return its JSON reply.
+
+        The firmware writes b"<<<\n" ... b"\n>>>\n". The printed banner has \r\n, the replies do not.
+        """
         self.ser.write(b"\n" + line.encode() + b"\n")
-        self.read_until(b"<<<\r\n", timeout)
-        return json.loads(self.read_until(b"\r\n>>>", timeout)[:-5].decode())
+        self.read_until(b"<<<\n", timeout)
+        return json.loads(self.read_until(b"\n>>>\n", timeout)[:-5].decode())
 
     def close(self):
         self.ser.close()

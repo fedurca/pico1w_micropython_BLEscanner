@@ -31,7 +31,7 @@ def pico(*pieces):
 
 
 class Reading(unittest.TestCase):
-    REPLY = b'~AAAA\r\n<<<\r\n{"ok": 1, "utc": 5}\r\n>>>\r\n~BBBB\r\n'
+    REPLY = b'~AAAA\n<<<\n{"ok": 1, "utc": 5}\n>>>\n~BBBB\n'  # exactly what api.command writes
 
     def test_reply_in_one_piece(self):
         self.assertEqual(pico(self.REPLY).command("TIME 5", 0.2), {"ok": 1, "utc": 5})
@@ -53,7 +53,7 @@ class Reading(unittest.TestCase):
 
     def test_silence_ends_with_an_error(self):
         with self.assertRaisesRegex(RuntimeError, "timeout"):
-            pico(b"<<<\r\n").command("STATE", 0.05)
+            pico(b"<<<\n").command("STATE", 0.05)
 
 
 if __name__ == "__main__":

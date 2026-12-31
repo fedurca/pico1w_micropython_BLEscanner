@@ -35,9 +35,9 @@ def say(*args):
 def state(pico):
     t0 = time.monotonic()
     pico.ser.write(b"\nSTATE\n")
-    pico.read_until(b"<<<\r\n", 20)
+    pico.read_until(b"<<<\n", 20)
     t1 = time.monotonic()
-    raw = pico.read_until(b"\r\n>>>", 20)[:-5]
+    raw = pico.read_until(b"\n>>>\n", 20)[:-5]
     s = json.loads(raw.decode())
     s["_first"], s["_all"], s["_size"] = t1 - t0, time.monotonic() - t0, len(raw)
     s["rows"] = [dict(zip(s["cols"], row)) for row in s["rows"]]
@@ -277,8 +277,8 @@ def phones(pico, minutes):
 
 def crash(pico):
     pico.ser.write(b"\nDOWNLOAD csv_crash.py\n")
-    pico.read_until(b"<<<\r\n", 20)
-    return pico.read_until(b"\r\n>>>", 20)[:-5].decode()
+    pico.read_until(b"<<<\n", 20)
+    return pico.read_until(b"\n>>>\n", 20)[:-5].decode()
 
 
 def main():
@@ -310,8 +310,8 @@ def main():
         print(crash(pico))
     elif what == "history":
         pico.ser.write(b"\nHISTORY\n")
-        pico.read_until(b"<<<\r\n", 20)
-        print(pico.read_until(b"\r\n>>>", 120)[:-5].decode().replace("\r\n", "\n"))
+        pico.read_until(b"<<<\n", 20)
+        print(pico.read_until(b"\n>>>\n", 120)[:-5].decode().replace("\r\n", "\n"))
     pico.close()
 
 
