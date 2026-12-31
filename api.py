@@ -118,10 +118,14 @@ def _history():
     yield "utc," + store.HIST_HEADER
     for name, _ in store.csv_files():
         if name.startswith("csv_hist_"):
-            for line in store.lines(name):
-                parts = line.split(",", 2)
-                if parts[0] != "boot" and len(parts) == 3:
-                    yield "%d,%s\n" % (store.utc(int(parts[0]), int(parts[1])), line)
+            lines = store.lines(name)
+            try:
+                for line in lines:
+                    parts = line.split(",", 2)
+                    if parts[0] != "boot" and len(parts) == 3:
+                        yield "%d,%s\n" % (store.utc(int(parts[0]), int(parts[1])), line)
+            finally:
+                lines.close()  # the download may end in the middle of the file
 
 
 # --- changes ---
@@ -205,8 +209,9 @@ def _irk(args):
     if not name:
         return None
     if args.get("key"):
-        people.parse_key(args["key"])  # a wrong key ends here and nothing is saved
-        store.config["irk"][name] = args["key"]
+        key = args["key"].strip()
+        people.parse_key(key)  # a wrong key ends here and nothing is saved
+        store.config["irk"][name] = key
     else:
         store.config["irk"].pop(name, None)
     store.save_config()
@@ -379,6 +384,9 @@ def command(line):
     except Exception as exc:
         store.error("USB", exc)
         write(json.dumps({"ok": 0, "err": str(exc)}).encode())
+    finally:
+        if hasattr(reply[2], "close"):
+            reply[2].close()
     write(b"\n>>>\n")
 
 

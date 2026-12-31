@@ -212,7 +212,8 @@ def decode(payload):
     name = vendor = kind = stable = detail = raw = ""
     links = (0, 0)
     fp = 0
-    uuid = 0
+    uuid = 0  # from service data, the first known one wins
+    listed = 0  # from the list of services, used when the service data say nothing
     i = 0
     end = len(payload)
     while i + 1 < end:
@@ -231,14 +232,16 @@ def decode(payload):
         elif ad == 0x08 or ad == 0x09:
             name = store.to_text(val) or name
         elif 0x02 <= ad <= 0x07:
-            if ad <= 0x03 and size >= 3 and not uuid:
-                uuid = val[0] | val[1] << 8
+            if ad <= 0x03 and size >= 3 and not listed:
+                listed = val[0] | val[1] << 8
         elif ad == 0x16 and size >= 3:
-            uuid = val[0] | val[1] << 8
+            service = val[0] | val[1] << 8
+            if not uuid or (uuid not in SERVICES and service in SERVICES):
+                uuid = service
             fp = _mix(_mix(fp, val[0]), val[1])
-            if uuid == 0xFE2C:
+            if service == 0xFE2C:
                 detail = detail or _fast_pair(val)
-            elif uuid == 0xFCB2 and size >= 5:
+            elif service == 0xFCB2 and size >= 5:
                 fp = _mix(fp, val[2])
                 text = "u majitele" if val[3] & 1 else "bez majitele"
                 if val[2] == 1 and size >= 6:
@@ -249,10 +252,10 @@ def decode(payload):
                 elif val[2] == 2:
                     vendor = "Google"
                 detail = detail or text
-            elif uuid in EXTRA:
+            elif service in EXTRA:
                 import ble_extra
 
-                new_kind, new_stable, text = ble_extra.decode(uuid, val)
+                new_kind, new_stable, text = ble_extra.decode(service, val)
                 kind = new_kind or kind
                 stable = new_stable or stable
                 detail = detail or text
@@ -283,6 +286,8 @@ def decode(payload):
                 detail = detail or text
             else:
                 raw = _hex(val[2:12])
+    if not uuid or (uuid not in SERVICES and listed in SERVICES):
+        uuid = listed
     if uuid:
         known = SERVICES.get(uuid)
         if known:

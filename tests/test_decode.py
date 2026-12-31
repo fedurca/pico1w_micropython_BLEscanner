@@ -174,6 +174,13 @@ class SeveralBlocks(unittest.TestCase):
             self.assertEqual(self.decode(other + battery)[4] != "", True, other)
         self.assertEqual(self.decode("05ff 7500 0102" + battery)[4], alone)
 
+    def test_known_service_wins_over_unknown_and_later_ones(self):
+        pair, unknown, nearby = "0616 2cfe 001122", "0416 3412 01", "0416 f3fe 01"
+        for text in (pair + unknown, unknown + pair, pair + nearby, "0303 3412" + pair, "0303 2cfe" + unknown):
+            self.assertEqual(self.decode(text)[1:3], ("Google", "Fast Pair"), text)
+        self.assertEqual(self.decode("0303 0f18" + unknown)[2], "UUID 1234")
+        self.assertEqual(self.decode("0303 0f18")[2], "UUID 180f")
+
     def test_unknown_data_are_shown_when_there_is_nothing_better(self):
         self.assertEqual(self.decode("05ff 7500 0102")[4], "0102")
 

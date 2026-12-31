@@ -26,6 +26,7 @@ HIST_HEADER = "boot,uptime_s,dev,n,min,avg,max,macs\n"
 
 _HIST_SIZE = const(16384)
 _TMP = "store.new"
+_SPARE = const(32768)
 FREE_PART = 5  # one fifth of the flash always stays free, the history may take the rest
 
 config = {
@@ -144,6 +145,7 @@ def table(path):
 
 def replace(path, rows):
     """Write a whole file. The rename is atomic, so a crash leaves the old or the new version."""
+    make_room(size(path) + _SPARE, 0)  # both versions must fit even on a flash filled by other files
     with open(_TMP, "w") as f:
         for row in rows:
             f.write(row)
@@ -193,13 +195,13 @@ def space():
     return info[0] * info[3], info[0] * info[2]
 
 
-def make_room(extra):
+def make_room(extra, part=FREE_PART):
     """Delete the oldest history until a fifth of the flash is free even with the extra bytes.
 
-    The whole flash counts, not only the CSV files. The newest history file always stays.
+    With part 0 the extra bytes only have to fit. The whole flash counts, not only the CSV files. The newest history file always stays.
     """
     block, _, total, free = os.statvfs("/")[:4]
-    need = -(-total // FREE_PART) - (-extra // block)  # in blocks, rounded up
+    need = (-(-total // part) if part else 0) - (-extra // block)  # in blocks, rounded up
     if free >= need:
         return
     for name in [item[0] for item in csv_files() if item[0].startswith("csv_hist_")][:-1]:

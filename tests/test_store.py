@@ -80,6 +80,31 @@ class Files(unittest.TestCase):
         self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"])
         self.assert_fifth_free()
 
+    def test_new_version_of_a_file_fits_on_a_full_flash(self):
+        for _ in range(600):
+            self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"] * 10)
+        self.store.replace(self.store.CAPTURE, ["x" * 20000])
+        with open("other.bin", "wb") as f:
+            f.write(bytes(self.store.space()[0]))
+        self.assertEqual(self.store.space()[0], 0)
+        free = []
+
+        def rows():
+            free.append(self.store.space()[0])
+            yield "y" * 24000
+
+        self.store.replace(self.store.CAPTURE, rows())
+        self.assertGreaterEqual(free[0], 24000)
+        self.assertEqual(self.store.size(self.store.CAPTURE), 24000)
+
+    def test_saving_with_enough_space_deletes_nothing_more(self):
+        self.store.replace(self.store.CAPTURE, ["x" * 20000])
+        for _ in range(2000):
+            self.store.add_history(["61,123456,17,1234,-88,-71,-60,1\n"] * 10)
+        before = self.store.csv_files()
+        self.store.replace(self.store.CAPTURE, ["y" * 20000])
+        self.assertEqual(self.store.csv_files(), before)
+
     def test_newest_history_stays_on_a_full_flash(self):
         with open("other.bin", "wb") as f:
             f.write(bytes(600000))

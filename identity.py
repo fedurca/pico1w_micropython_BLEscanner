@@ -714,6 +714,9 @@ def _load_row(row, grouped):
     r[_NAME] = r[_NAME] or row["name"]
     if not grouped:
         return
+    # The last packet does not have to carry the stable ID. IRK keys may have changed, so they are always tried again.
+    if not r[_STABLE] and not row["stable_id"].startswith("IRK:"):
+        r[_STABLE] = row["stable_id"]
     r[_DEV] = number("dev")
     if row["group"]:
         gid = int(row["group"][1:])

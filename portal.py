@@ -150,8 +150,7 @@ def _respond(client):
     else:
         status, ctype, body = _handler(method, path, args, headers)
     yield _head(status, ctype)
-    for piece in body:
-        yield piece
+    yield from body  # closing this generator closes the body and its file too
 
 
 def _work(client, now):
@@ -194,6 +193,8 @@ def _work(client, now):
 def _close(client):
     clients.remove(client)
     client.sock.close()
+    if client.body:
+        client.body.close()
 
 
 def poll():

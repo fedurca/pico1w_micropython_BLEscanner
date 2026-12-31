@@ -304,6 +304,21 @@ class Table(Base):
                 self.assertEqual(row[name], before[key][name], (key, name))
         self.assertEqual(self.store.utc(*after["BLE:4a:00:00:00:00:01"]["first"]), 1790000000)
 
+    def test_stable_id_survives_a_restart_without_being_in_the_last_packet(self):
+        airplay = packet("02011a 11ff4c00 09081302c0a81f451b58 160200 01")
+        self.hear(5, (A, airplay, -60))
+        self.hear(5, (A, nearby("abcdef"), -60))
+        self.store.config["irk"]["x"] = "ec0234a357c8ad05341010a60a397d9b"
+        self.people.load_keys()
+        self.hear(1, (bytes.fromhex("7081940dfbaa"), nearby("123456"), -60))
+        self.assertEqual(sorted(r["stable"] for r in self.rows()), ["IP:192.168.31.69", "IRK:x"])
+        self.identity.save()
+        self.start()  # the key was not saved, so its ID must not come back
+        self.assertEqual(sorted(r["stable"] for r in self.rows()), ["", "IP:192.168.31.69"])
+        self.hear(1, (A, nearby("abcdef"), -60))
+        self.hear(1, (B, airplay, -60))
+        self.assertIn(2, [r["count"] for r in self.rows()])
+
     def test_group_keeps_its_first_time_after_a_restart(self):
         self.hear(120, (A, windows("11111111"), -60))
         self.hear(100, (B, windows("22222222"), -60))

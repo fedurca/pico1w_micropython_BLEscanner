@@ -148,6 +148,7 @@ class Server(unittest.TestCase):
         self.assertEqual(self.store.config["irk"], {})
         self.assertEqual(self.post("/api/irk?name=x&key=ec0234a357c8ad05341010a60a397d9b"), (200, {"ok": 1, "irk": ["x"]}))
         self.assertEqual(self.post("/api/irk?name=x&key=1")[0], 400)
+        self.post("/api/irk?name=x&key=%20ec0234a357c8ad05341010a60a397d9b%0A")
         self.assertEqual(self.store.config["irk"], {"x": "ec0234a357c8ad05341010a60a397d9b"})
         self.assertEqual(self.post("/api/irk?name=x"), (200, {"ok": 1, "irk": []}))
 
@@ -232,6 +233,77 @@ class FullBuffer(unittest.TestCase):
             shim.advance(5000)
             Sock.results = []
             self.assertFalse(portal._work(client, shim.ticks_ms()))
+
+
+class OpenFiles(unittest.TestCase):
+    """The Pico has no reference counting, so every file must be closed explicitly."""
+
+    def setUp(self):
+        shim.flash()
+        self.store = shim.power_on()
+        import api
+        import portal
+
+        self.api, self.portal = api, portal
+        self.store.add_history(["1,%d,3,5,-70,-65,-60,1\n" % i for i in range(400)])
+        portal.set_address("10.0.0.1", "wukong")
+        self.files = []  # keeps the files alive, so only close() can close them
+        self.lines = []
+
+        def opened(*args):
+            self.files.append(open(*args))
+            return self.files[-1]
+
+        read = self.store.lines
+
+        def lines(path):
+            self.lines.append(read(path))
+            return self.lines[-1]
+
+        api.open = self.store.open = opened
+        self.store.lines = lines
+
+    def test_interrupted_download(self):
+        for path in ("/api/history", "/api/download?file=csv_hist_0001.py"):
+            self.files.clear()
+
+            class Sock:
+                def send(self, view):
+                    return min(len(view), 50)
+
+                def close(self):
+                    pass
+
+            self.portal._handler = self.api.web
+            client = self.portal.Client(Sock(), "10.0.0.2")
+            client.request = b"GET %s HTTP/1.1\r\n\r\n" % path.encode()
+            client.body = self.portal._respond(client)
+            self.portal.clients.append(client)
+            for _ in range(5):
+                self.assertTrue(self.portal._work(client, shim.ticks_ms()))
+            self.assertEqual([f.closed for f in self.files], [False], path)
+            self.portal._close(client)
+            self.assertEqual([f.closed for f in self.files], [True], path)
+
+    def test_computer_that_stops_reading(self):
+        import contextlib
+
+        class Stuck:
+            class buffer:
+                count = 0
+
+                @classmethod
+                def write(cls, data):
+                    cls.count += 1
+                    if cls.count > 3:
+                        shim.advance(500)
+
+        for line in ("HISTORY", "DOWNLOAD csv_hist_0001.py"):
+            self.files.clear()
+            Stuck.buffer.count = 0
+            with contextlib.redirect_stdout(Stuck()):
+                self.api.command(line)
+            self.assertEqual([f.closed for f in self.files], [True], line)
 
 
 class Clock(unittest.TestCase):
