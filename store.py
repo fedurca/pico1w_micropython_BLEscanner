@@ -78,7 +78,8 @@ def utc(boot_n, up_s):
 def set_time(now, source):
     if not 1700000000 < now < 4000000000:
         return False
-    start = int(now) - up
+    # During the start tick() does not run yet, so the time that up does not know about is added here.
+    start = int(now) - up - (_rest + time.ticks_diff(time.ticks_ms(), _ms)) // 1000
     if abs(start - boots.get(boot, 0)) > 1:
         boots[boot] = start
         append(BOOTS, "boot,utc_start,source\n", ["%d,%d,%s\n" % (boot, start, source)], 4096)

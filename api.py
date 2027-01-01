@@ -84,7 +84,7 @@ def state():
         "fs_total": total,
         "saved_up": saved_up,
         "irk": list(store.config["irk"]),
-        "pair": {"mode": radio.pair_mode, "msg": radio.pair_msg},
+        "pair": {"can": radio.can_pair, "mode": radio.pair_mode, "msg": radio.pair_msg},
         "persons": [[pid, name, pid in people.alerts, people.members(pid)] for pid, name in people.persons.items()],
         "debug": {
             "scanning": radio.scanning,
@@ -213,7 +213,7 @@ def _time(args):
 
 def _pair(args):
     """Start advertising for pairing, connect to a specific device, or stop pairing."""
-    if args.get("stop") == "1":
+    if args.get("stop") == "1" or args.get("id", "").upper() == "STOP":
         radio.pair_stop("párování zastaveno")
         return {"mode": radio.pair_mode}
     row_id = args.get("id", "")
@@ -314,6 +314,8 @@ def request(method, name, args):
         return _error(404, "neznamy prikaz")
     if method != "POST":
         return _error(405, "zmeny jen pres POST")
+    if name == "pair" and not radio.can_pair:
+        return _error(400, "tento firmware MicroPythonu neumi parovani")
     try:
         out = ACTIONS[name](args)
     except (KeyError, ValueError) as exc:

@@ -48,6 +48,7 @@ def _beat(_):
 
 def _on():
     global _wdt, _timer, alive, _seconds
+    store.tick()  # the start took some seconds that the uptime does not know about yet
     alive = time.ticks_ms()
     _seconds = store.up
     mem32[_BOOT] = store.boot

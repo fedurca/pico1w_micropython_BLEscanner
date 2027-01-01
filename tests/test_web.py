@@ -393,7 +393,7 @@ class Program(unittest.TestCase):
         })
         replies = self.replies(text)
         self.assertEqual(len(replies), 12)
-        self.assertEqual(replies[0]["utc"], 1790000000)
+        self.assertAlmostEqual(replies[0]["utc"], 1790000000, delta=1)  # whole seconds of the uptime
         self.assertEqual(replies[3]["persons"], [["P1", "Žofie", False, []]])
         self.assertEqual(replies[4], {"scan": "passive", "ok": 1})
         self.assertEqual(replies[6], {"sound": False, "ok": 1})

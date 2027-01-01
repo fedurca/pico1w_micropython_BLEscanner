@@ -20,10 +20,15 @@ import store
 HOST = "wukong"
 SAVE_S = 600
 HISTORY_S = 900
+HOME_S = 60  # how often the own network looks for the home one
+HOME_WAIT_S = 20
 PRESENCE_HEADER = "boot,uptime_s,event,id,name\n"
 
 _net = None
 _is_ap = False
+_home = None  # home network being joined while the own one still runs
+_home_until = 0
+_next_home = HOME_S
 _next_save = SAVE_S
 _next_history = HISTORY_S
 _failures = 0
@@ -131,6 +136,33 @@ def _wifi():
     _net.config(essid=config["ap_ssid"], password=config["ap_pass"])
     time.sleep_ms(500)
     _net.ifconfig(("192.168.4.1", "255.255.255.0", "192.168.4.1", "192.168.4.1"))
+
+
+def _go_home(up):
+    """Return from the own network to the home one when it is in range and nobody uses the own one.
+
+    connect() does not wait, so the scan goes on. Without the home network it only fails.
+    """
+    global _net, _is_ap, _home, _home_until, _next_home
+    name = store.config["wifi_ssid"]
+    if _home is None:
+        if name and up >= _next_home and not _net.status("stations"):
+            _home = network.WLAN(network.STA_IF)
+            _home_until = up + HOME_WAIT_S
+            _home.active(True)
+            _home.connect(name, store.config["wifi_pass"])
+        return
+    if _net.status("stations") or (up >= _home_until and not _home.isconnected()):
+        _home.disconnect()
+        _home = None
+        _next_home = up + HOME_S
+    elif _home.isconnected():
+        _net.active(False)
+        _net, _home, _is_ap = _home, None, False
+        api.status = {"mode": "STA", "ssid": name}
+        portal.release()
+        _set_address()
+        _ntp()
 
 
 def _set_address():
@@ -252,7 +284,9 @@ def _second():
         _light((0, 0, 0))
     if up % 5 == 0:
         radio.relax(bool(_net.status("stations")) if _is_ap else up - portal.last_sent < 10)
-    if not _is_ap:
+    if _is_ap:
+        _go_home(up)
+    else:
         if up % 60 == 0:
             if _net.isconnected():
                 _set_address()

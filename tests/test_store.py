@@ -24,6 +24,12 @@ class Time(unittest.TestCase):
         store = shim.power_on()
         self.assertEqual((store.boot, store.utc(1, 40), store.utc(2, 0)), (2, 1790000040, 0))
 
+    def test_clock_set_during_a_slow_start(self):
+        shim.advance(7000)  # Wi-Fi is connecting and tick() does not run yet
+        self.store.set_time(1790000007, "ntp")
+        self.store.tick()
+        self.assertEqual(self.store.utc(1, self.store.up), 1790000007)
+
     def test_wrong_clock_is_refused(self):
         self.assertFalse(self.store.set_time(1000, "client"))
         self.assertEqual(self.store.boots, {})

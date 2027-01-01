@@ -59,6 +59,7 @@ _need_pair = None  # conn_handle to call gap_pair() on from the main loop
 _services_ready = False
 
 _ble = bluetooth.BLE()
+can_pair = hasattr(_ble, "gap_pair")  # the official Pico W build of MicroPython 1.29 has no pairing
 _ring = bytearray(_SLOT * (_LAST + 1))
 _view = memoryview(_ring)
 _put = 0
@@ -95,12 +96,14 @@ def _setup_ble():
     if not _ble.active():
         _ble.active(True)
         _ble.irq(_irq)
-        try:
-            _ble.config(bond=True, mitm=False, le_secure=True, io=3)
-        except (OSError, ValueError):
-            pass
+        if can_pair:
+            for key, value in (("bond", True), ("mitm", False), ("le_secure", True), ("io", 3)):
+                try:
+                    _ble.config(**{key: value})
+                except (OSError, ValueError) as exc:
+                    store.error("BLE " + key, exc)
         _services_ready = False
-    if not _services_ready:
+    if can_pair and not _services_ready:
         try:
             svc = (
                 bluetooth.UUID(0x1812),
@@ -128,6 +131,8 @@ def stop():
 
 
 def restart():
+    if pair_mode == "connect":
+        return  # pair_stop() starts the scan again
     stop()
     if enabled:
         start()
@@ -177,6 +182,8 @@ def find_irk(ram, addr_type, addr, key_size, auth):
     When the peer connected with a resolvable private address, the candidate IRK is cryptographically
     verified against that address. Otherwise the stored identity address must match.
     """
+    if addr == bytes(6):
+        return None  # it would match empty memory
     rpa = addr_type == 1 and addr[0] >> 6 == 1
     needle = bytes((key_size, auth))
     zero = bytes(16)
@@ -245,6 +252,11 @@ def pair_stop(message=""):
             _ble.gap_advertise(None)
         except OSError:
             pass
+        if pair_mode == "connect" and not _conn:
+            try:
+                _ble.gap_connect(None)
+            except OSError:
+                pass
         if _conn:
             try:
                 _ble.gap_disconnect(_conn[0])

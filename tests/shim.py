@@ -170,6 +170,12 @@ class WLAN:
     def isconnected(self):
         return False
 
+    def connect(self, *args):
+        pass
+
+    def disconnect(self):
+        pass
+
     def status(self, *args):
         return []
 

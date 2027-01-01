@@ -154,6 +154,24 @@ class Radio(Firmware):
         self.assertEqual(self.store.config["irk"]["iPhone"], irk.hex())
         self.assertEqual(self.radio._ble.disconnected, [42])
 
+    def test_firmware_without_pairing(self):
+        import api
+
+        self.radio.can_pair = False
+        self.radio.start()
+        self.assertEqual(self.radio._ble.services, [])
+        self.assertEqual(api.request("POST", "pair", {})[0], 400)
+        self.assertEqual(self.radio.pair_mode, "off")
+
+    def test_pair_stop_over_usb(self):
+        import api
+
+        self.radio.start()
+        api.command("PAIR")
+        self.assertEqual(self.radio.pair_mode, "adv")
+        api.command("PAIR STOP")
+        self.assertEqual(self.radio.pair_mode, "off")
+
     def test_pair_specific_device_and_timeout(self):
         self.radio.start()
         self.send(self.A, bytes([2, 1, 6]))
@@ -169,6 +187,7 @@ class Radio(Firmware):
             self.store.tick()
             self.radio.tick()
         self.assertEqual(self.radio.pair_mode, "off")
+        self.assertEqual(self.radio._ble.connects[-1], (None,))
         self.assertTrue(self.radio.scanning)
 
 
@@ -299,6 +318,70 @@ class Regular(Firmware):
         self.assertEqual(scans, [])
         self.run_for(5)
         self.assertEqual(len(scans), 1)
+
+    def home(self):
+        """The own network runs and the home one is set. Returns the log of the calls."""
+        calls = []
+        self.store.config["wifi_ssid"] = "doma"
+        self.stations = []
+        self.joined = False
+        test = self
+
+        class Net(shim.WLAN):
+            def active(self, *args):
+                calls.append(("active", self.iface) + args)
+
+            def connect(self, *args):
+                calls.append(("connect", args[0]))
+
+            def disconnect(self):
+                calls.append(("disconnect",))
+
+            def isconnected(self):
+                return test.joined
+
+            def status(self, *args):
+                return test.stations
+
+        self.app._net = Net("ap")
+        wlan, self.app.network.WLAN = self.app.network.WLAN, lambda iface: Net("sta")
+        self.addCleanup(setattr, self.app.network, "WLAN", wlan)
+        self.app._ntp = lambda: calls.append(("ntp",))
+        self.radio.start()
+        return calls
+
+    def test_return_to_the_home_network(self):
+        calls = self.home()
+        self.run_for(62)
+        self.assertEqual(calls, [("active", "sta", True), ("connect", "doma")])
+        self.assertTrue(self.app._is_ap)
+        self.joined = True
+        self.run_for(2)
+        self.assertEqual(calls[2:], [("active", "ap", False), ("ntp",)])
+        self.assertFalse(self.app._is_ap)
+        self.assertEqual((self.app.api.status["mode"], self.app.api.status["ssid"]), ("STA", "doma"))
+
+    def test_home_network_out_of_range(self):
+        calls = self.home()
+        self.run_for(200)
+        self.assertEqual(calls.count(("connect", "doma")), 2)
+        self.assertEqual(calls.count(("disconnect",)), 2)
+        self.assertNotIn(("active", "ap", False), calls)
+        self.assertTrue(self.app._is_ap)
+
+    def test_phone_on_the_own_network_is_not_dropped(self):
+        calls = self.home()
+        self.stations = [(b"phone",)]
+        self.run_for(200)
+        self.assertEqual(calls, [])
+        self.stations = []
+        self.run_for(3)
+        self.assertIn(("connect", "doma"), calls)
+        self.stations = [(b"phone",)]
+        self.joined = True  # it came while the home network was being joined
+        self.run_for(3)
+        self.assertEqual(calls[-1], ("disconnect",))
+        self.assertTrue(self.app._is_ap)
 
     def test_window_with_a_wifi_client(self):
         scans = []

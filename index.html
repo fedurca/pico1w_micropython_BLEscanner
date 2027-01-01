@@ -246,7 +246,7 @@ function drawRows(){
       const key = c[0];
       if(key === "label") return "<td><input data-set=\"label\" maxlength=\"16\"" + id + " value=\"" + esc(r.label) + "\"></td>";
       if(key === "alert") return "<td><input type=\"checkbox\" data-set=\"alert\"" + id + (r.alert ? " checked" : "") + "></td>";
-      if(key === "pair") return r.stable.startsWith("IRK:") ? "<td>spárováno</td>" : "<td><button class=\"off\" data-do=\"pairDev\"" + id + ">Spárovat</button></td>";
+      if(key === "pair") return r.stable.startsWith("IRK:") ? "<td>spárováno</td>" : !(state.pair && state.pair.can) ? "<td></td>" : "<td><button class=\"off\" data-do=\"pairDev\"" + id + ">Spárovat</button></td>";
       if(key === "person") return "<td><select data-set=\"assign\"" + id + "><option value=\"-\">-</option>" + persons.map(p =>
         "<option value=\"" + esc(p[0]) + "\"" + (p[1] === r.person ? " selected" : "") + ">" + esc(p[1]) + "</option>").join("") + "</select></td>";
       const hint = key === "hist" ? " title=\"" + esc(r.hist.join(" ")) + "\"" : "";
@@ -281,6 +281,8 @@ function drawState(){
   $("scan").textContent = d.scan === "active" ? "Aktivní sken" : "Pasivní sken";
   $("time").className = d.utc ? "off" : "";
   if(d.pair){
+    $("pair").disabled = !d.pair.can;
+    $("pair").title = d.pair.can ? "" : "Tento firmware MicroPythonu párování neumí, IRK lze vložit ručně.";
     $("pair").className = d.pair.mode !== "off" ? "" : "off";
     $("pair").textContent = d.pair.mode !== "off" ? "Zastavit párování" : "Povolit párování";
   }

@@ -67,6 +67,15 @@ def start(handler, captive, port=80):
         _dns.setblocking(False)
 
 
+def release():
+    """The board has left its own network, so the names must not be answered any more."""
+    global _dns
+    if _dns:
+        _dns.close()
+        _dns = None
+    _welcomed.clear()
+
+
 # --- HTTP ---
 
 
