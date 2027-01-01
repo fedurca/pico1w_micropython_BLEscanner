@@ -1,8 +1,8 @@
 # BLE scan and PIN-less pairing. The interrupt puts packets into a ring buffer, the main loop takes
 # them out, gives them to identity and, after RAW ON, also writes them to USB for usb_logger.py.
 #
-# Pairing uses Just Works (no PIN). Because BTstack on the Pico W does not call _IRQ_SET_SECRET, the
-# peer's IRK is read from BTstack's le_devices table in SRAM and verified against the peer's address.
+# Pairing uses Just Works (no PIN). It needs the MicroPython build from the folder firmware, which hands
+# over the IRK of the other device in _IRQ_SET_SECRET. The official build has no gap_pair().
 
 import sys
 import time
@@ -26,17 +26,12 @@ _IRQ_SCAN_DONE = const(6)
 _IRQ_PERIPHERAL_CONNECT = const(7)
 _IRQ_PERIPHERAL_DISCONNECT = const(8)
 _IRQ_ENCRYPTION_UPDATE = const(28)
+_IRQ_SET_SECRET = const(30)
+_SECRET_PEER_IRK = const(11)
 _RAW_S = const(30)
 _SILENT_S = const(120)
 _PAIR_ADV_S = const(120)
 _PAIR_CONN_S = const(15)
-
-# RP2040 SRAM and layout of BTstack's le_device_memory_db_t (56 bytes, 4-byte aligned):
-#   0: int addr_type (4), 4: addr (6), 10: irk (16), 26: ltk (16), 42: ediv (2), 44: rand (8),
-#   52: key_size (1), 53: authenticated (1), 54: authorized (1), 55: secure_connection (1)
-_SRAM_BASE = const(0x20000000)
-_SRAM_SIZE = const(0x42000)
-_DB_TAIL = const(52)
 
 enabled = True
 scanning = False
@@ -54,7 +49,8 @@ pair_until = 0
 pair_target = ""  # suggested IRK name for the device being paired
 pair_msg = ""
 _conn = None  # (conn_handle, addr_type, addr_bytes)
-_paired = None  # (addr_type, addr_bytes, key_size, authenticated) waiting to be processed in drain()
+_secret = None  # (address type, identity address, IRK) of the device that has just been paired
+_paired = None  # (success, addr_type, addr_bytes) waiting to be processed in drain()
 _need_pair = None  # conn_handle to call gap_pair() on from the main loop
 _services_ready = False
 
@@ -67,7 +63,7 @@ _take = 0
 
 
 def _irq(event, data):
-    global _put, dropped, scanning, _conn, _paired, _need_pair
+    global _put, dropped, scanning, _conn, _paired, _need_pair, _secret
     if event == _IRQ_SCAN_RESULT:
         after = (_put + 1) & _LAST
         if after == _take:
@@ -81,14 +77,22 @@ def _irq(event, data):
     elif event in (_IRQ_CENTRAL_CONNECT, _IRQ_PERIPHERAL_CONNECT):
         handle, addr_type, addr = data
         _conn = (handle, addr_type, bytes(addr))
+        _secret = None
         _need_pair = handle
     elif event in (_IRQ_CENTRAL_DISCONNECT, _IRQ_PERIPHERAL_DISCONNECT):
         _conn = None
         _need_pair = None
     elif event == _IRQ_ENCRYPTION_UPDATE:
         handle, encrypted, authenticated, bonded, key_size = data
-        if encrypted and bonded and _conn and _conn[0] == handle:
-            _paired = (_conn[1], _conn[2], key_size, 1 if authenticated else 0)
+        # Encryption starts before the keys are exchanged, that event comes without the bond and means nothing yet.
+        if (bonded or not encrypted) and _conn and _conn[0] == handle:
+            _paired = (bool(encrypted), _conn[1], _conn[2])
+    elif event == _IRQ_SET_SECRET:
+        kind, key, value = data
+        if kind == _SECRET_PEER_IRK and value:
+            key = bytes(key)
+            _secret = (key[0], key[1:7], bytes(value))
+        return True
 
 
 def _setup_ble():
@@ -118,7 +122,9 @@ def _setup_ble():
 def start():
     global scanning, last_up
     _setup_ble()
-    _ble.gap_scan(0, 80000 if relaxed else 40000, 30000, store.config["scan"] != "passive")
+    # The advertising needs the radio too, so the scan listens only a fifth of the time then.
+    interval = 150000 if pair_mode == "adv" else 80000 if relaxed else 40000
+    _ble.gap_scan(0, interval, 30000, store.config["scan"] != "passive")
     scanning = True
     last_up = store.up
 
@@ -164,7 +170,7 @@ def queued():
     return (_put - _take) & _LAST
 
 
-# --- pairing and IRK extraction from BTstack RAM ---
+# --- pairing ---
 
 
 def _resolves(irk, addr):
@@ -176,72 +182,34 @@ def _resolves(irk, addr):
     return False
 
 
-def find_irk(ram, addr_type, addr, key_size, auth):
-    """Locate the peer's 16-byte IRK in BTstack's le_devices table in SRAM.
-
-    When the peer connected with a resolvable private address, the candidate IRK is cryptographically
-    verified against that address. Otherwise the stored identity address must match.
-    """
-    if addr == bytes(6):
-        return None  # it would match empty memory
-    rpa = addr_type == 1 and addr[0] >> 6 == 1
-    needle = bytes((key_size, auth))
-    zero = bytes(16)
-    pos = _DB_TAIL
-    end = len(ram) - 4
-    while pos <= end:
-        pos = ram.find(needle, pos)
-        if pos < 0:
-            return None
-        base = pos - _DB_TAIL
-        pos += 1
-        if base < 0 or base & 3:
-            continue
-        if ram[base + 54] > 1 or ram[base + 55] > 1:
-            continue
-        if ram[base + 1] or ram[base + 2] or ram[base + 3] or ram[base] > 1:
-            continue
-        irk = bytes(ram[base + 10 : base + 26])
-        if irk == zero:
-            continue
-        if rpa:
-            if _resolves(irk, addr):
-                return irk
-        elif ram[base] == addr_type and bytes(ram[base + 4 : base + 10]) == addr:
-            return irk
-    return None
-
-
-def _sram():
-    import uctypes
-
-    return uctypes.bytearray_at(_SRAM_BASE, _SRAM_SIZE)
-
-
 def pair_advertise(name=""):
     """Start connectable advertising for 2 minutes so any nearby phone can pair without a PIN."""
     global pair_mode, pair_until, pair_target, pair_msg
+    pair_stop()
     _setup_ble()
     label = b"Wukong BLE"
-    adv = b"\x02\x01\x06\x03\x03\x12\x18" + bytes((len(label) + 1, 0x09)) + label
+    adv = b"\x02\x01\x06\x03\x03\x12\x18\x03\x19\xc1\x03" + bytes((len(label) + 1, 0x09)) + label
     _ble.gap_advertise(100000, adv_data=adv, connectable=True)
     pair_mode = "adv"
     pair_until = store.up + _PAIR_ADV_S
     pair_target = store.clean(name, 24)
     pair_msg = "čekám na spárování"
+    restart()
 
 
 def pair_connect(addr_type, addr, name=""):
     """Connect to a specific device and trigger PIN-less pairing to obtain its IRK."""
     global pair_mode, pair_until, pair_target, pair_msg
+    if pair_mode == "connect":
+        return  # one attempt at a time, a second one would only fail
+    pair_stop()
     _setup_ble()
     stop()
-    _ble.gap_advertise(None)
     _ble.gap_connect(addr_type, addr, _PAIR_CONN_S * 1000)
     pair_mode = "connect"
     pair_until = store.up + _PAIR_CONN_S
     pair_target = store.clean(name, 24)
-    pair_msg = "připojuju se ke " + identity.mac(addr)
+    pair_msg = "připojuji se k " + identity.mac(addr)
 
 
 def pair_stop(message=""):
@@ -252,9 +220,9 @@ def pair_stop(message=""):
             _ble.gap_advertise(None)
         except OSError:
             pass
-        if pair_mode == "connect" and not _conn:
+        if pair_mode == "connect":
             try:
-                _ble.gap_connect(None)
+                _ble.gap_connect(None)  # does nothing when the connection already exists
             except OSError:
                 pass
         if _conn:
@@ -264,34 +232,41 @@ def pair_stop(message=""):
                 pass
     _conn = None
     _need_pair = None
+    slow = pair_mode == "adv"
     pair_mode = "off"
     pair_until = 0
     if message:
         pair_msg = message
-    if enabled and not scanning:
-        start()
+    if enabled and (slow or not scanning):
+        restart()
 
 
 def _finish_pair():
-    global _paired, pair_msg
-    addr_type, addr, key_size, auth = _paired
-    _paired = None
-    try:
-        irk = find_irk(_sram(), addr_type, addr, key_size, auth)
-    except Exception as exc:
-        store.error("IRK RAM", exc)
-        irk = None
-    if not irk:
-        pair_stop("spárováno, ale IRK se nepodařilo přečíst z RAM")
+    global _paired, _secret
+    done, addr_type, addr = _paired
+    secret = _secret
+    _paired = _secret = None
+    if not done:
+        pair_stop("druhé zařízení párování nedokončilo")
+        return
+    if not secret or secret[2] == bytes(16):
+        pair_stop("spárováno, ale zařízení nemá IRK, adresu tedy nemění")
+        return
+    irk = secret[2]
+    if addr_type == 1 and addr[0] >> 6 == 1 and not _resolves(irk, addr):
+        pair_stop("přijatý IRK nesedí k adrese zařízení, neuložen")
         return
     key_hex = hexlify(irk).decode()
+    keys = store.config["irk"]
     name = pair_target
-    if not name:
-        n = 1
-        while "Pair-%d" % n in store.config["irk"]:
-            n += 1
+    for known in keys:
+        if keys[known] == key_hex:
+            name = known  # paired again
+    n = 1
+    while not name or keys.get(name, key_hex) != key_hex:
         name = "Pair-%d" % n
-    store.config["irk"][name] = key_hex
+        n += 1
+    keys[name] = key_hex
     store.save_config()
     people.load_keys()
     identity.resolve_all()

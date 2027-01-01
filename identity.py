@@ -295,6 +295,15 @@ def find(row_id):
     return [r] if r else []
 
 
+def target(row_id):
+    """Address type, address and name of the device heard last in a row, or None."""
+    found = find(row_id)
+    if not found:
+        return None
+    r = max(found, key=lambda o: (o[_LBOOT], o[_LUP]))
+    return r[_TYPE], r[_ADDR], r[_LABEL] or r[_NAME]
+
+
 def used_boots():
     """Boots whose start the web needs to show the times in the table."""
     out = {store.boot}

@@ -12,3 +12,9 @@ backup/*/main.py
 backup/*/backup_main_webserver.py
 backup/*/fedurcovi_wifi_client.py
 backup/*/config.json
+
+# Built by firmware/build.sh
+firmware/*.uf2
+
+# Local dump of all the code
+all_code.txt

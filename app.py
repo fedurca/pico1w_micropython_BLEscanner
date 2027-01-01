@@ -167,6 +167,7 @@ def _go_home(up):
 
 def _set_address():
     """The home router may give another address after the connection was lost."""
+    _net.config(pm=0xA11140)  # no power saving, with it the board misses most requests during the BLE scan
     api.status["ip"] = _net.ifconfig()[0]
     portal.set_address(api.status["ip"], HOST)
 

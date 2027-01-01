@@ -218,13 +218,10 @@ def _pair(args):
         return {"mode": radio.pair_mode}
     row_id = args.get("id", "")
     if row_id:
-        found = identity.find(row_id)
+        found = identity.target(row_id)
         if not found:
             return None
-        found.sort(key=lambda o: (o[identity._LBOOT], o[identity._LUP]), reverse=True)
-        r = found[0]
-        name = args.get("name") or r[identity._LABEL] or r[identity._NAME] or row_id.replace(":", "")
-        radio.pair_connect(r[identity._TYPE], r[identity._ADDR], name)
+        radio.pair_connect(found[0], found[1], args.get("name") or found[2] or row_id.replace(":", ""))
         return {"mode": radio.pair_mode, "id": row_id}
     radio.pair_advertise(args.get("name", ""))
     return {"mode": radio.pair_mode}

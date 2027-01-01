@@ -111,48 +111,53 @@ class Radio(Firmware):
         self.assertEqual((self.radio.dropped, self.radio.packets), (0, 200))
 
 
-    def test_find_irk_in_btstack_ram(self):
-        # Test vector from Bluetooth Core Spec Vol 3 Part H Appendix D.7
-        irk = bytes.fromhex("ec0234a357c8ad05341010a60a397d9b")
-        rpa = bytes.fromhex("7081940dfbaa")
-        static = bytes.fromhex("c41122334455")
-        # Build a fake SRAM with garbage and one le_device_memory_db_t entry at offset 128
-        ram = bytearray(512)
-        entry = (
-            bytes((1, 0, 0, 0))  # addr_type = 1
-            + static             # identity addr
-            + irk                # 16-byte IRK
-            + bytes(16)          # LTK
-            + bytes(2)           # ediv
-            + bytes(8)           # rand
-            + bytes((16, 0, 0, 1))  # key_size=16, auth=0, authorized=0, sc=1
-        )
-        self.assertEqual(len(entry), 56)
-        ram[128 : 128 + 56] = entry
-        # Matches RPA cryptographically even though entry holds the identity address
-        self.assertEqual(self.radio.find_irk(ram, 1, rpa, 16, 0), irk)
-        # Matches non-RPA by identity address
-        self.assertEqual(self.radio.find_irk(ram, 1, static, 16, 0), irk)
-        # Wrong RPA does not match
-        self.assertIsNone(self.radio.find_irk(ram, 1, bytes.fromhex("7081940dfbab"), 16, 0))
+    IRK = bytes.fromhex("ec0234a357c8ad05341010a60a397d9b")
+    RPA = bytes.fromhex("7081940dfbaa")
 
-    def test_pair_advertise_and_save_irk(self):
-        irk = bytes.fromhex("ec0234a357c8ad05341010a60a397d9b")
-        rpa = bytes.fromhex("7081940dfbaa")
-        ram = bytearray(256)
-        ram[64:120] = bytes((1, 0, 0, 0)) + bytes(6) + irk + bytes(26) + bytes((16, 0, 0, 1))
-        self.radio._sram = lambda: ram
-        self.radio.start()
-        self.radio.pair_advertise("iPhone")
-        self.assertEqual(self.radio.pair_mode, "adv")
-        self.radio._irq(1, (42, 1, rpa))  # _IRQ_CENTRAL_CONNECT
+    def pair(self, irk, addr=RPA, name="iPhone", done=True):
+        """The events of one pairing in the order in which the firmware sends them."""
+        self.radio.pair_advertise(name)
+        self.radio._irq(1, (42, 1, addr))
         self.radio.drain()
-        self.assertEqual(self.radio._ble.paired, [42])
-        self.radio._irq(28, (42, True, False, True, 16))  # _IRQ_ENCRYPTION_UPDATE
+        self.radio._irq(28, (42, done, False, False, 16))
+        if done:
+            self.radio.drain()
+            self.assertEqual(self.radio.pair_mode, "adv")  # encrypted, the keys are still to come
+            self.assertTrue(self.radio._irq(30, (11, memoryview(b"\x00" + self.A), memoryview(irk))))
+            self.radio._irq(28, (42, True, False, True, 16))
         self.radio.drain()
         self.assertEqual(self.radio.pair_mode, "off")
-        self.assertEqual(self.store.config["irk"]["iPhone"], irk.hex())
-        self.assertEqual(self.radio._ble.disconnected, [42])
+        self.assertEqual(self.radio._ble.disconnected[-1], 42)
+
+    def test_pairing_saves_the_irk(self):
+        self.radio.start()
+        self.pair(self.IRK)
+        self.assertEqual(self.radio._ble.paired, [42])
+        self.assertEqual(self.store.config["irk"], {"iPhone": self.IRK.hex()})
+        self.pair(self.IRK, name="")  # the same phone again
+        self.assertEqual(self.store.config["irk"], {"iPhone": self.IRK.hex()})
+        self.pair(bytes(range(16)), self.A)  # another device must not replace the key
+        self.assertEqual(self.store.config["irk"], {"iPhone": self.IRK.hex(), "Pair-1": bytes(range(16)).hex()})
+
+    def test_pairing_without_a_usable_irk(self):
+        self.radio.start()
+        self.pair(bytes(16))
+        self.assertIn("nemá IRK", self.radio.pair_msg)
+        self.pair(bytes(range(16)))
+        self.assertIn("nesedí", self.radio.pair_msg)
+        self.pair(self.IRK, done=False)
+        self.assertIn("nedokončilo", self.radio.pair_msg)
+        self.assertEqual(self.store.config["irk"], {})
+
+    def test_private_constants_stay_in_their_module(self):
+        """const() names with an underscore do not exist in compiled modules, only the tests would see them."""
+        import glob
+        import re
+
+        for path in glob.glob(os.path.join(shim.ROOT, "*.py")):
+            with open(path) as f:
+                found = re.findall(r"\b(?:identity|people|store|radio|portal|guard|api|app|ble_decode)\._[A-Z]\w*", f.read())
+            self.assertEqual(found, [], path)
 
     def test_firmware_without_pairing(self):
         import api
